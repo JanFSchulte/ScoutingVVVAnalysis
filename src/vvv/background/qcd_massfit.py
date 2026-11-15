@@ -18,6 +18,10 @@ qcd_est.py does not fit data: it prepares the inputs of the pass/fail fit that c
 - smooth_templates {class: f}: per SR the mass shape of the class's events in the SR box loosened
   by f (lower bounds / f, upper bounds x f capped at 1) and outside the other SR boxes;
 - data (optional): counts like the MC, the pass bins overlapping the blind window never filled;
+- control regions (optional, veto_boxes): the pass boxes are control-region selections (e.g. p(Top) >= c)
+  and the events inside any SR box (veto_boxes) are dropped from every region, fail included. Such pass
+  regions lie outside the SR boxes by construction, so their data is not blinded (blind_window None,
+  allowed only with veto_boxes; asserted per data chunk with vvv.validation.blinding);
 - one-bin SR bundles (the A region: SR box and msoftdrop_1 inside its threshold window) per
   sample, class, qcd_true and totals, with qcd_predict = the nominal model n0_i x F x shape in the
   window bins (or, with qcd_from_mc, the MC QCD of the A region).
@@ -282,10 +286,14 @@ class MassfitAccumulator:
     """Event-level filling of MassfitInputs, one sample (or chunk) at a time.
 
     window: the mass threshold condition of the A region (legacy selection.json, e.g. [50, 150]:
-    50 < m < 150). Events are expected to pass every other threshold already."""
+    50 < m < 150). Events are expected to pass every other threshold already.
 
-    def __init__(self, cfg, boxes, class_names, sample_class, qcd_classes, window, log=print):
+    veto_boxes: control-region mode. boxes are then the control (pass) regions, and the events inside
+    any veto box (the SR boxes) get region -1 and are dropped everywhere (fail region included)."""
+
+    def __init__(self, cfg, boxes, class_names, sample_class, qcd_classes, window, log=print, veto_boxes=None):
         self.cfg, self.boxes, self.class_names = cfg, boxes, list(class_names)
+        self.veto_boxes = list(veto_boxes) if veto_boxes else None
         self.window = tuple(window) if isinstance(window, list) else window
         self.edges = cfg.edges
         n_sr, n_bins = len(boxes), len(self.edges) - 1
@@ -309,18 +317,28 @@ class MassfitAccumulator:
         inside = threshold_mask({"m": mass}, {"m": self.window}) if self.window is not None else valid
         return valid & inside, valid & ~inside
 
-    def fill(self, sample, mass, weight, proba=None, region=None):
-        """Add MC events of one sample: msoftdrop_1, weight (x lumi), and the class probabilities
-        (needed for smooth_templates) or the region (0 = fail, i + 1 = SR i)."""
-        cls = self.sample_class[sample]
-        mass = np.asarray(mass, dtype=np.float64)
-        weight = np.asarray(weight, dtype=np.float64)
+    def regions(self, proba=None, region=None):
+        """Region per event (0 = fail, i + 1 = box i); with veto_boxes -1 inside any SR box (needs proba)."""
         if region is None:
             region = assign_regions(proba, self.boxes, self.class_names)
         region = np.asarray(region, dtype=np.int64)
+        if self.veto_boxes is not None:
+            if proba is None:
+                raise ValueError("veto_boxes need the class probabilities")
+            region = np.where(assign_regions(proba, self.veto_boxes, self.class_names) > 0, -1, region)
+        return region
+
+    def fill(self, sample, mass, weight, proba=None, region=None):
+        """Add MC events of one sample: msoftdrop_1, weight (x lumi), and the class probabilities
+        (needed for smooth_templates and veto_boxes) or the region (0 = fail, i + 1 = SR i)."""
+        cls = self.sample_class[sample]
+        mass = np.asarray(mass, dtype=np.float64)
+        weight = np.asarray(weight, dtype=np.float64)
+        region = self.regions(proba, region)
+        kept = region >= 0  # all events unless veto_boxes
         n_sr, n_bins = len(self.boxes), self.shape[1]
         mbin = mass_bin(mass, self.edges)
-        ok = mbin >= 0
+        ok = (mbin >= 0) & kept
         flat = region[ok] * n_bins + mbin[ok]
         size = (n_sr + 1) * n_bins
         sw, sw2, n = self.sums[sample]
@@ -337,9 +355,9 @@ class MassfitAccumulator:
         a_sw2 += np.bincount(r, weights=weight[in_a] ** 2, minlength=n_sr)
         a_n += np.bincount(r, minlength=n_sr)
         union = region > 0
-        for k, m in enumerate((union & passed, ~union & passed, union & failed, ~union & failed)):
+        for k, m in enumerate((union & passed, ~union & passed & kept, union & failed, ~union & failed & kept)):
             self.abcd[sample][k] += (weight[m].sum(), (weight[m] ** 2).sum())
-        self.abs_w[sample].append(np.abs(weight[passed]))
+        self.abs_w[sample].append(np.abs(weight[passed & kept]))
 
         if cls in self.smooth:
             if proba is None:
@@ -353,16 +371,25 @@ class MassfitAccumulator:
                 sn[i] += np.bincount(mbin[sel], minlength=n_bins)
 
     def fill_data(self, mass, proba=None, region=None):
-        """Add data events (legacy _massfit_data): events in blinded pass bins are dropped."""
-        if self.cfg.blind_window is None:
+        """Add data events (legacy _massfit_data): events in blinded pass bins are dropped. With veto_boxes
+        (control regions outside the SR boxes) the events inside an SR box are dropped instead and nothing
+        is blinded when blind_window is None; asserted against the SR blinding (vvv.validation.blinding)."""
+        if self.cfg.blind_window is None and self.veto_boxes is None:
             raise ValueError("data needs massfit blind_window (or a mass threshold window)")
-        if region is None:
-            region = assign_regions(proba, self.boxes, self.class_names)
-        region = np.asarray(region, dtype=np.int64)
-        low, high = self.cfg.blind_window
-        self.blinded = (self.edges[:-1] < high) & (self.edges[1:] > low)
+        region = self.regions(proba, region)
+        if self.cfg.blind_window is None:
+            self.blinded = np.zeros(len(self.edges) - 1, dtype=bool)
+        else:
+            low, high = self.cfg.blind_window
+            self.blinded = (self.edges[:-1] < high) & (self.edges[1:] > low)
         mbin = mass_bin(mass, self.edges)
-        keep = (mbin >= 0) & ~((region > 0) & self.blinded[np.maximum(mbin, 0)])
+        keep = (mbin >= 0) & (region >= 0) & ~((region > 0) & self.blinded[np.maximum(mbin, 0)])
+        if self.veto_boxes is not None:
+            from vvv.validation.blinding import assert_blinded
+
+            # no event of an SR box with 50 <= msoftdrop_1 < 150 may enter any region
+            assert_blinded(assign_regions(proba, self.veto_boxes, self.class_names)[keep],
+                           np.asarray(mass, dtype=np.float64)[keep])
         n_bins = self.shape[1]
         counts = np.bincount(region[keep] * n_bins + mbin[keep], minlength=self.shape[0] * n_bins)
         self.data = (0 if self.data is None else self.data) + counts.reshape(self.shape).astype(float)
@@ -622,8 +649,14 @@ def write_root(path, result, csv_hash, log=print):
                 f[f"{base}/sr{int(s)}/n_entries"] = (np.asarray(n[i], dtype=float), edges)
         if result["data"] is not None:
             counts, blinded = result["data"]["counts"], result["data"]["blinded"]
-            low, high = cfg.blind_window
-            for key, value in (("has_data", 1.0), ("blind_low", low), ("blind_high", high)):
+            if cfg.blind_window is not None:
+                low, high = cfg.blind_window
+                settings = (("has_data", 1.0), ("blind_low", low), ("blind_high", high))
+            else:  # control regions outside the SR boxes (veto_boxes): nothing blinded
+                if np.any(blinded):
+                    raise ValueError("blinded bins without a blind window")
+                settings = (("has_data", 1.0), ("unblinded_control_regions", 1.0))
+            for key, value in settings:
                 f[f"massfit/settings/{key}"] = (np.array([float(value)]), ONE_BIN)
             f["massfit/fail/data/yield"] = (np.asarray(counts[0], dtype=float), edges)
             for i, s in enumerate(sr_ids):

@@ -11,6 +11,11 @@ MassfitAccumulator.fill_data to each file before anything is counted.
 The skim MC weights are x the config's lumi (vvv run --lumi, 255.8 fb^-1 by default). With data
 (data_skim_dir) the MC is rescaled to the data's luminosity (data/samples.yaml lumi_fb), for a fit
 to data; mc_lumi sets another luminosity.
+
+control_regions (vvv.background.control_regions, e.g. ["Top>=0.95"]) replaces the SR boxes as the pass
+regions: bin_index 1, 2, ... in the given order, the events inside any SR box of the signal_region.csv
+dropped from every region. These regions are outside the SR boxes, so the massfit blind_window is
+turned off for them (and only for them) and per-SR settings (sr_slopes) are dropped.
 """
 
 import json
@@ -18,7 +23,8 @@ from pathlib import Path
 
 import pyarrow.dataset as ds
 
-from vvv.background.qcd_massfit import MassfitAccumulator, MassfitConfig, load_sr_boxes
+from vvv.background.control_regions import control_region_hash, format_control_region, parse_control_region
+from vvv.background.qcd_massfit import MassfitAccumulator, MassfitConfig, load_sr_boxes, sr_csv_hash
 from vvv.ml.inference import CLASSES
 
 MASS_BRANCH = "ScoutingFatPFJetRecluster_msoftdrop_1"
@@ -26,7 +32,7 @@ MASS_BRANCH = "ScoutingFatPFJetRecluster_msoftdrop_1"
 
 class SkimSetup:
     def __init__(self, qcd_est_config, training_config, category, skim_dir, signal_region_csv, output_dir,
-                 data_skim_dir=None, data_sample="data_2024", catalogue=None, mc_lumi=None):
+                 data_skim_dir=None, data_sample="data_2024", catalogue=None, mc_lumi=None, control_regions=None):
         from vvv.samples import load_samples
 
         raw = json.loads(Path(qcd_est_config).read_text())
@@ -63,16 +69,37 @@ class SkimSetup:
         self.root_file_name = raw.get("root_file_name", "qcd_abcd_yields.root")
         self.data_skim_dir = Path(data_skim_dir) if data_skim_dir else None
         self.data_sample = data_sample if data_skim_dir else None
-        if self.data_sample is not None and self.massfit.blind_window is None:
+        self.control_regions = [parse_control_region(r, self.class_names) if isinstance(r, str) else dict(r)
+                                for r in (control_regions or [])]
+        if self.control_regions:
+            # outside the SR boxes by construction: no blinding, no per-SR settings
+            self.massfit.blind_window = None
+            self.massfit.sr_slopes = []
+        elif self.data_sample is not None and self.massfit.blind_window is None:
             raise RuntimeError("data needs massfit blind_window")
+
+    @property
+    def control_region_names(self):
+        return [format_control_region(r) for r in self.control_regions]
+
+    def region_hash(self):
+        """metadata/sr_csv_hash of the output (the SR CSV, with control regions their own hash)."""
+        if self.control_regions:
+            return control_region_hash(self.signal_region_csv, self.control_regions)
+        return sr_csv_hash(self.signal_region_csv)
 
     def accumulator(self, log=print):
         boxes = load_sr_boxes(self.signal_region_csv, self.class_names)
+        veto = None
+        if self.control_regions:
+            veto, boxes = boxes, [(i + 1, b) for i, b in enumerate(self.control_regions)]
+            log(f"Control regions {self.control_region_names} as pass regions, events in the "
+                f"{len(veto)} SR boxes of {self.signal_region_csv} dropped; no blinding")
         unknown = sorted(set(self.massfit.sr_slopes) - {b[0] for b in boxes})
         if unknown:
             raise RuntimeError(f"massfit sr_slopes names SRs not in the SR CSV: {unknown}")
         return MassfitAccumulator(self.massfit, boxes, self.class_names, self.sample_class, self.qcd_classes,
-                                  self.window, log=log)
+                                  self.window, log=log, veto_boxes=veto)
 
     def _read(self, root, sample, weight=True, per_file=False):
         """Events of one sample's category skim (None: no category directory); per_file: a generator

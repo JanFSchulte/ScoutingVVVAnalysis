@@ -311,3 +311,66 @@ def test_scale_mc_keeps_data_and_counts():
     assert inp.abcd["s"][0] == [1.0, 1.0] and np.allclose(inp.abs_w["s"], [0.25, 0.75])
     assert np.allclose(inp.smooth["VV"][0], sw * 0.5)
     assert np.array_equal(inp.data, np.array([[7.0, 9.0]]))
+
+
+def test_control_regions_veto_sr_boxes_and_unblinded_data(tmp_path):
+    """Control regions (vvv.background.control_regions): pass = p(Top) >= c outside the SR boxes, the SR-box
+    events dropped from every region (fail included), the data not blinded, and the blinding asserted."""
+    from vvv.background.control_regions import (control_region_hash, format_control_region,
+                                                parse_control_region)
+
+    assert parse_control_region("Top>=0.9", CLASSES) == {"Top": (0.9, 1.0)}
+    assert parse_control_region("Top>=0.9,Top<0.95,VVV<0.1", CLASSES) == {"Top": (0.9, 0.95), "VVV": (0.0, 0.1)}
+    assert format_control_region({"Top": (0.9, 0.95)}) == "Top>=0.9,Top<0.95"
+    for bad in ("Top>0.9", "Nope>=0.5", "Top>=0.9,Top<0.8", "Top>=1.5"):
+        with pytest.raises(ValueError):
+            parse_control_region(bad, CLASSES)
+
+    events = _events(seed=11, n=4000)
+    cfg = MassfitConfig.from_dict({"range": [20, 250], "width": 10, "qcd_from_mc": True,
+                                   "smooth_templates": {"VV": 2.0}})
+    cfg.blind_window = None
+    cr = [(1, {"Top": (0.3, 1.0)})]
+    acc = MassfitAccumulator(cfg, cr, CLASSES, {s: e[0] for s, e in events.items()}, ["QCD"], (50, 150),
+                             log=lambda m: None, veto_boxes=BOXES)
+    for s, (_, proba, mass, weight) in events.items():
+        acc.fill(s, mass, weight, proba=proba)
+    _, proba, mass, weight = events["s_Top"]
+    sr = assign_regions(proba, BOXES, CLASSES)
+    in_cr = (sr == 0) & (proba[:, CLASSES.index("Top")] >= 0.3)
+    fail = (sr == 0) & ~in_cr
+    ok = mass_bin(mass, cfg.edges) >= 0
+    sw = acc.sums["s_Top"][0]
+    assert sw[1].sum() == pytest.approx(weight[in_cr & ok].sum()) and sw[0].sum() == pytest.approx(
+        weight[fail & ok].sum())
+    assert acc.abcd["s_Top"][:, 0].sum() == pytest.approx(weight[(sr == 0) & np.isfinite(mass)].sum())
+    vv = events["s_VV"]
+    loose = (vv[1][:, CLASSES.index("Top")] >= 0.15) & (assign_regions(vv[1], BOXES, CLASSES) == 0) \
+        & (mass_bin(vv[2], cfg.edges) >= 0)
+    assert acc.smooth["VV"][0][0].sum() == pytest.approx(vv[3][loose].sum())
+    # data: every bin filled (no blinding), SR-box events nowhere
+    acc.fill_data(mass, proba=proba)
+    assert not acc.blinded.any()
+    assert acc.data[1].sum() == (in_cr & ok).sum() and acc.data[0].sum() == (fail & ok).sum()
+    res = estimate(acc.inputs(), cfg, window=(50, 150), log=lambda m: None)
+    csv = tmp_path / "sr.csv"
+    csv.write_text("bin_index,VVV_low,VVV_high\n1,0.5,1.0\n")
+    h = control_region_hash(csv, [cr[0][1]])
+    assert h != sr_csv_hash(csv)
+    write_root(tmp_path / "cr.root", res, h, log=lambda m: None)
+    with uproot.open(tmp_path / "cr.root") as f:
+        assert f["massfit/settings/unblinded_control_regions"].values()[0] == 1.0
+        assert "massfit/settings/blind_low" not in f and not f["massfit/blinded/sr1"].values().any()
+        assert np.array_equal(f["massfit/pass/data/sr1/yield"].values(), acc.data[1])
+    # a given region assignment cannot bring SR-box events back (the veto applies on top) ...
+    before = acc.data.copy()
+    acc.fill_data(mass, proba=proba, region=(sr > 0).astype(np.int64))
+    assert acc.data[1].sum() - before[1].sum() == 0
+    # ... and if the veto were bypassed, the blinding assertion stops the SR-box events
+    acc.regions = lambda proba=None, region=None: (sr > 0).astype(np.int64)
+    with pytest.raises(AssertionError, match="blinding violated"):
+        acc.fill_data(mass, proba=proba)
+    # without the SR veto, unblinded data is refused
+    plain = MassfitAccumulator(cfg, cr, CLASSES, {}, ["QCD"], (50, 150), log=lambda m: None)
+    with pytest.raises(ValueError, match="blind_window"):
+        plain.fill_data(mass, proba=proba)

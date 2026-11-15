@@ -16,6 +16,13 @@ the output; --data-skim-dir adds data, which needs proba_<class> columns). With 
 or data_2024 in the --hists histograms) the MC is normalised to the data's luminosity (data/samples.yaml,
 54.2 fb^-1 for data_2024), as a fit to data needs; --lumi sets another luminosity.
 
+--control-region SEL (with --skim-dir, repeatable) makes the pass regions score selections instead of the
+SR boxes, e.g. --control-region 'Top>=0.95' for the top-enriched region of the top normalisation
+(vvv.background.control_regions): pass region i = the i-th selection, the events inside any SR box of
+--signal-region-csv dropped from every region (fail included). These regions are outside the SR boxes, so
+their data is not blinded (the massfit blind_window is off for them only; asserted per data file), and
+metadata/sr_csv_hash is a hash of the CSV and the selections (SR systematics never match them).
+
 With --hists the binned sums come from the nominal mass histograms of `vvv run` pickles (files or
 directories; vvv.background.hists), the same pass that feeds scripts/make_syst_yields.py; the other
 options as with --skim-dir. Data is used when the histograms hold data_sample (default data_2024).
@@ -94,6 +101,9 @@ def main():
     p.add_argument("--data-skim-dir", type=Path, help="with --skim-dir or --hists: data skims with proba_<class> columns")
     p.add_argument("--lumi", type=float, help="with --skim-dir or --hists: MC normalised to this luminosity (fb^-1); "
                    "default: the data's luminosity when data is included (a fit to data), else as produced")
+    p.add_argument("--control-region", action="append", metavar="SEL",
+                   help="with --skim-dir: a pass region given by a score selection, e.g. 'Top>=0.95' (repeatable); "
+                   "the SR boxes of --signal-region-csv are then vetoed, and the data is not blinded")
     p.add_argument("--hists", type=Path, nargs="+", help="vvv run histogram pickles or directories (instead of the "
                    "skims or the legacy score cache)")
     args = p.parse_args()
@@ -106,6 +116,8 @@ def main():
     t0 = time.time()
     if args.lumi is not None and not (args.skim_dir or args.hists):
         p.error("--lumi needs --skim-dir or --hists")
+    if args.control_region and not args.skim_dir:
+        p.error("--control-region needs --skim-dir")
     if args.hists:
         if not (args.training_config and args.category and args.signal_region_csv and args.output_dir):
             p.error("--hists needs --training-config, --category, --signal-region-csv and --output-dir")
@@ -119,6 +131,7 @@ def main():
             p.error("--skim-dir needs --training-config, --category, --signal-region-csv and --output-dir")
         setup = SkimSetup(args.config, args.training_config, args.category, args.skim_dir, args.signal_region_csv,
                           args.output_dir, data_skim_dir=args.data_skim_dir, mc_lumi=args.lumi,
+                          control_regions=args.control_region,
                           **({"data_sample": args.data_sample} if args.data_sample else {}))
     else:
         setup = LegacySetup.load(args.config, {"data_sample": args.data_sample} if args.data_sample else None)
@@ -139,12 +152,15 @@ def main():
         log(f"  SR{sr}: qcd_true={result['bundles']['qcd_true']['yield'][i]:.6g}, n0={result['n0'][i]:.6g}, "
             f"qcd_predict={result['bundles']['qcd_predict']['yield'][i]:.6g}")
     out_dir.mkdir(parents=True, exist_ok=True)
-    write_root(out_dir / setup.root_file_name, result, sr_csv_hash(setup.signal_region_csv), log=log)
+    csv_hash = setup.region_hash() if args.skim_dir else sr_csv_hash(setup.signal_region_csv)
+    write_root(out_dir / setup.root_file_name, result, csv_hash, log=log)
     if args.plots and result["tf"] is not None:
         plot(result, out_dir, setup.branch)
     report = summary(result)
     report.update({"config": str(args.config), "tree": setup.tree, "bdt_root": str(setup.bdt_root), "lumi": setup.lumi,
                    "signal_region_csv": str(setup.signal_region_csv), "load_seconds": t_load,
+                   **({"control_regions": setup.control_region_names} if getattr(setup, "control_regions", None)
+                      else {}),
                    "total_seconds": time.time() - t0,
                    "peak_rss_gb": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1e6})
     (out_dir / "qcd_est_summary.json").write_text(json.dumps(report, indent=1, default=float))
