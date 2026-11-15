@@ -21,6 +21,18 @@ Ported (every channel type of the current production, all qcd_est.py abcd_mode '
   abcd: fitted QCD), the channel scenarios (every channel alone), process naming, zero-signal channels;
 - data_mode observed: data_obs = the data, the blinded pass bins named for masking in the combined card.
 
+An extension that combine.C does not have (absent from a config, the cards are unchanged): rate_params, free
+normalisations of a background class shared by a set of channels, e.g. the top normalisation measured in
+top-enriched control regions:
+
+  "rate_params": [{"name": "top_norm", "class": "Top", "channels": ["boosted2_leptonic_1lep"],
+                   "init": 1, "range": [0, 5], "drop_xsec": true}]
+
+gives a line "top_norm rateParam <bin> <process> 1 [0,5]" for every bin (fail and pass) of the listed
+channels (default: all) and every MC process whose samples are all in the class (bkg_top, or per sample in
+the sample scope); the same name in several channels is one parameter. drop_xsec (default true) removes the
+xsec_<process> lnN cells of those processes in those channels, which a free normalisation makes redundant.
+
 Not ported: the one-bin-per-SR cards of writeChannelDatacard (the ABCD union and per-SR ABCD
 qcd_abcd_yields.root, use_root_covariance eigen-modes, zero-count gmN floors). No production point
 uses them; a channel without massfit inputs raises NotImplementedError. eigen_rel_cutoff and
@@ -256,6 +268,7 @@ class Config:
     scenario_scopes: set = field(default_factory=set)  # empty: all
     data_mode: str = "asimov"
     inputs: dict = field(default_factory=dict)  # resolved input paths, for the manifest
+    rate_params: list = field(default_factory=list)  # RateParam (not in combine.C)
 
     @property
     def work_dir(self):
@@ -263,6 +276,64 @@ class Config:
 
     def enabled(self, name):
         return not self.enabled_nuisances or name in self.enabled_nuisances
+
+
+@dataclass
+class RateParam:
+    """A free normalisation of the MC processes of one background class (config rate_params)."""
+    name: str
+    cls: str
+    channels: list | None  # None: every channel
+    init: float = 1.0
+    low: float = 0.0
+    high: float = 5.0
+    drop_xsec: bool = True
+
+    def applies(self, channel):
+        return self.channels is None or channel in self.channels
+
+    def as_dict(self):
+        return {"name": self.name, "class": self.cls, "channels": self.channels, "init": self.init,
+                "range": [self.low, self.high], "drop_xsec": self.drop_xsec}
+
+
+def load_rate_params(items, channel_names):
+    out = []
+    for item in items:
+        where = f"config.json rate_params entry {item!r}"
+        unknown = set(item) - {"name", "class", "channels", "init", "range", "drop_xsec"}
+        if unknown:
+            raise CardError(f"{where}: unknown keys {sorted(unknown)}")
+        name, cls = item.get("name"), item.get("class")
+        if not isinstance(name, str) or not name or not all(c.isalnum() or c == "_" for c in name):
+            raise CardError(f"{where}: 'name' must be a non-empty identifier")
+        if not isinstance(cls, str) or not cls:
+            raise CardError(f"{where}: 'class' must name a background class")
+        if any(r.name == name for r in out):
+            raise CardError(f"{where}: duplicate name '{name}'")
+        channels = item.get("channels")
+        if channels is not None:
+            channels = list(channels)
+            missing = [c for c in channels if c not in channel_names]
+            if missing or not channels:
+                raise CardError(f"{where}: channels {missing or channels} are not channels of the config")
+        rng = item.get("range", [0.0, 5.0])
+        init = float(item.get("init", 1.0))
+        if len(rng) != 2 or not float(rng[0]) <= init <= float(rng[1]) or not float(rng[0]) < float(rng[1]):
+            raise CardError(f"{where}: needs range [low, high] with low <= init <= high")
+        drop = item.get("drop_xsec", True)
+        if not isinstance(drop, bool):
+            raise CardError(f"{where}: 'drop_xsec' must be a bool")
+        out.append(RateParam(name, cls, channels, init, float(rng[0]), float(rng[1]), drop))
+    return out
+
+
+def free_norms(cfg, reg, channel, proc):
+    """The rate params acting on an MC process of a channel: its samples all in the parameter's class."""
+    if not cfg.rate_params or not proc.hist or not proc.member_samples:
+        return []
+    return [rp for rp in cfg.rate_params if rp.applies(channel)
+            and all(reg.sample_to_class.get(s) == rp.cls for s in proc.member_samples)]
 
 
 def _bool(payload, key, default):
@@ -348,6 +419,8 @@ def load_config(path, output_dir=None, log=log_message):
     cfg.data_mode = payload.get("data_mode", "asimov")
     if cfg.data_mode not in ("asimov", "observed"):
         raise CardError(f"config.json data_mode must be 'asimov' or 'observed', got '{cfg.data_mode}'")
+    if "rate_params" in payload:
+        cfg.rate_params = load_rate_params(payload["rate_params"], [c.name for c in channels])
     return cfg
 
 
@@ -1118,8 +1191,10 @@ def massfit_card_text(cfg, reg, ch, procs, bins, shape_path, fit_qcd, log=log_me
             if not proc.member_samples:
                 continue
 
-            def xsec_cell(b, e, p=p, proc=proc):
-                if e.proc != p or not pass_mc(b, e):
+            dropped = any(rp.drop_xsec for rp in free_norms(cfg, reg, ch.name, proc))
+
+            def xsec_cell(b, e, p=p, proc=proc, dropped=dropped):
+                if e.proc != p or not pass_mc(b, e) or dropped:
                     return "-"
                 # A smoothed template can be positive where the box is empty: its samples are weighted by
                 # their box yields over the SR's card bins instead of the bin's.
@@ -1246,6 +1321,12 @@ def massfit_card_text(cfg, reg, ch, procs, bins, shape_path, fit_qcd, log=log_me
                 formula += f"*exp(({g10(mf.x[b.j])})*@{len(args)})"
                 args.append(slope_name(prefix, ch.sr_ids[b.region - 1]))
             lines.append(f"qcd_{b.name} rateParam {b.name} {proc.name} ({formula}) {','.join(args)}")
+    # free class normalisations (rate_params; not in combine.C)
+    for b in bins:
+        for e in b.entries:
+            for rp in free_norms(cfg, reg, ch.name, procs[e.proc]):
+                lines.append(f"{rp.name} rateParam {b.name} {procs[e.proc].name} {g10(rp.init)} "
+                             f"[{g10(rp.low)},{g10(rp.high)}]")
     return "\n".join(lines) + "\n"
 
 
@@ -1377,6 +1458,13 @@ def write_all(cfg, log=log_message):
     reg = load_registry(cfg, log=log)
     log(f"Loaded registry: classes={len(reg.class_order)}, signal_classes={len(reg.signal_classes)}, "
         f"signal_samples={len(reg.signal_samples)}, qcd_classes={len(reg.qcd_classes)}")
+    for rp in cfg.rate_params:
+        if rp.cls not in reg.class_order or rp.cls in reg.signal_classes:
+            raise CardError(f"rate_params '{rp.name}': '{rp.cls}' is not a background class of the registry")
+        log(f"Free normalisation {rp.name} of class {rp.cls} in " + (", ".join(rp.channels) if rp.channels
+                                                                       else "every channel")
+            + f": rateParam {g10(rp.init)} [{g10(rp.low)},{g10(rp.high)}]"
+            + (", its xsec rows dropped" if rp.drop_xsec else ""))
     channels = load_channels(cfg, reg, log=log)
     scenarios = build_scenarios(reg, cfg.scenario_scopes)
     log(f"Scenarios: {len(scenarios)}; data_mode={cfg.data_mode}")
@@ -1401,6 +1489,8 @@ def write_all(cfg, log=log_message):
         "scenarios": [{"scope": s.scope, "name": s.name} for s in scenarios],
         "runs": runs,
     }
+    if cfg.rate_params:
+        manifest["rate_params"] = [rp.as_dict() for rp in cfg.rate_params]
     path = Path(cfg.output_dir) / "datacards.json"
     path.write_text(json.dumps(manifest, indent=1))
     n_failed = sum(r["status"] == "failed" for r in runs)

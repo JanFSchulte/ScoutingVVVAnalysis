@@ -325,3 +325,62 @@ def test_not_ported_one_bin_cards(tmp_path):
         f["massfit/settings/enabled"] = (np.array([0.0]), ONE)
     with pytest.raises(NotImplementedError, match="one-bin ABCD"):
         write_all(load_config(make_config(tmp_path, root, reg), log=lambda m: None), log=lambda m: None)
+
+
+# -------------------- free class normalisations (rate_params, not in combine.C) --------------------
+
+
+def test_rate_params_top_norm(tmp_path):
+    root, reg = make_inputs(tmp_path)
+    rp = {"name": "top_norm", "class": "Top", "channels": ["cat"], "init": 1, "range": [0, 5]}
+    cfg = make_config(tmp_path, root, reg, rate_params=[rp], scenario_scopes=["combined", "sample"])
+    m = write_all(load_config(cfg, log=lambda m: None), log=lambda m: None)
+    assert m["rate_params"] == [dict(rp, drop_xsec=True)]
+    lines, _ = card(m, "abcd_combined_combined")
+    keys = list(zip(lines[10].split()[1:], lines[11].split()[1:]))
+    top_bins = [b for b, p in keys if p == "bkg_top"]
+    assert len(top_bins) == 9  # every fail and pass bin has a top yield
+    tn = [line for line in lines if line.startswith("top_norm ")]
+    assert tn == [f"top_norm rateParam {b} bkg_top 1 [0,5]" for b in top_bins]
+    assert lines[-len(tn):] == tn  # appended after every combine.C line
+    # the free normalisation replaces the cross-section uncertainty of the process
+    assert "xsec_bkg_top" not in [line.split()[0] for line in lines]
+    assert cell(lines, "xsec_signal", "cat_sr1_m00", "signal") == "1.100000"
+    assert cell(lines, "lumi", "cat_sr1_m00", "bkg_top") == "1.016000"
+    # the same card without rate_params: identical apart from these lines and the xsec row
+    ref = write_all(load_config(make_config(tmp_path, root, reg, output_dir="ref",
+                                            scenario_scopes=["combined", "sample"]), log=lambda m: None),
+                    log=lambda m: None)
+    assert "rate_params" not in ref
+    ref_lines, _ = card(ref, "abcd_combined_combined")
+    def body(x):  # without the header comment and the shape-file path
+        return [line for line in x[1:] if not line.startswith("shapes ")]
+
+    assert body([line for line in ref_lines if not line.startswith("xsec_bkg_top ")]) == body(lines[:-len(tn)])
+    # sample scope: per-sample top processes
+    lines, _ = card(m, "abcd_sample_siga")
+    assert {line.split()[3] for line in lines if line.startswith("top_norm ")} == {"bkg_top1", "bkg_top2"}
+
+
+def test_rate_params_channels_and_validation(tmp_path):
+    root, reg = make_inputs(tmp_path, qcd_from_mc=True)
+    two = [{"name": "cat", "root_file": str(root), "bdt_root": str(reg)},
+           {"name": "cat2", "root_file": str(root), "bdt_root": str(reg)}]
+    rp = {"name": "top_norm", "class": "Top", "channels": ["cat2"], "drop_xsec": False}
+    m = write_all(load_config(make_config(tmp_path, root, reg, channels=two, rate_params=[rp]),
+                              log=lambda m: None), log=lambda m: None)
+    run = next(r for r in m["runs"] if r["tag"] == "mc_combined_combined")
+    c1, c2 = (open(c).read().splitlines() for c in run["cards"])
+    assert not any(line.startswith("top_norm") for line in c1)
+    assert "top_norm rateParam cat2_sr1_m00 bkg_top 1 [0,5]" in c2  # default init and range
+    assert cell(c2, "xsec_bkg_top", "cat2_sr1_m00", "bkg_top") == "1.050000"  # drop_xsec false
+    for bad, match in (({"class": "Top"}, "identifier"), ({"name": "x", "class": "Top", "channels": ["nope"]},
+                                                          "not channels"),
+                       ({"name": "x", "class": "Top", "range": [2, 5]}, "low <= init"),
+                       ({"name": "x", "class": "Top", "foo": 1}, "unknown keys")):
+        with pytest.raises(CardError, match=match):
+            load_config(make_config(tmp_path, root, reg, rate_params=[bad]), log=lambda m: None)
+    for cls in ("VVV", "Nope"):
+        with pytest.raises(CardError, match="not a background class"):
+            write_all(load_config(make_config(tmp_path, root, reg, rate_params=[{"name": "x", "class": cls}]),
+                                  log=lambda m: None), log=lambda m: None)
