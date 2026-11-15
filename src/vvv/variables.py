@@ -27,6 +27,14 @@ AK8 = "ScoutingFatPFJetRecluster"
 AK4 = "ScoutingPFJetRecluster2"
 PART = ("Xbb", "Xcc", "Xcs", "Xqq", "Xss", "Xud")
 
+# AK4 b tagging: UParT b-vs-all = (probb + probbb + probleptonicB) / (all six classes), working
+# points at 10% / 1% / 0.1% light-jet (udsg, hadronFlavour 0) mistag in ttbar MC (analysis AK4
+# jets of preselected events; scripts/btag_working_points.py, 2026-11-15). b efficiency 0.93 /
+# 0.79 / 0.64, c mistag 0.38 / 0.078 / 0.014 there.
+UPART_B = ("probb", "probbb", "probleptonicB")
+UPART_OTHER = ("probc", "probg", "probuds")
+BTAG_WP = {"loose": 0.113, "medium": 0.559, "tight": 0.902}
+
 
 # --- TLorentzVector-like helpers on jagged or flat arrays ------------------
 
@@ -239,6 +247,27 @@ def _kin_pick(kin, index):
     return _fill_kin(Kin(*(ak.firsts(c[where]) for c in (kin.px, kin.py, kin.pz, kin.energy))))
 
 
+def upart_bvsall(jets, fallback=DEF):
+    """Per-jet UParT b-vs-all (fallback where every class is 0)."""
+    b = sum(jets[f"scoutUParT_{p}"] for p in UPART_B)
+    total = b + sum(jets[f"scoutUParT_{p}"] for p in UPART_OTHER)
+    return _safe_div(b, total, fallback)
+
+
+def btag_variables(jets, jets_loose):
+    """b-tag summaries with the BTAG_WP working points: the maximum b-vs-all and the tag counts among
+    the cleaned AK4 jets (deltaR > 0.8 from the selected AK8 jets) and the tag counts among the
+    loose ones (deltaR > 0.4; their maximum is the legacy ..._bvsall_max_dR0p4)."""
+    out = {}
+    disc = upart_bvsall(jets)
+    disc_loose = upart_bvsall(jets_loose)
+    out[f"{AK4}_scoutUParT_bvsall_max"] = _max_value(disc, DEF)
+    for wp, cut in BTAG_WP.items():
+        out[f"n{AK4}_bvsall_{wp}"] = ak.sum(disc > cut, axis=1)
+        out[f"n{AK4}_bvsall_{wp}_dR0p4"] = ak.sum(disc_loose > cut, axis=1)
+    return out
+
+
 def category_variables(obj, category, cfg: ObjectConfig):
     """Legacy output branches of one category's tree, one value per event.
 
@@ -321,6 +350,8 @@ def category_variables(obj, category, cfg: ObjectConfig):
     out["ScoutingMET_ak8_cosdphi_max"] = _max_value(np.cos(Kin.of(fat).phi - met_phi), DEF)
     out[f"n{AK4}_btag_loose"] = ak.sum(jets.scoutUParT_probb > 0.2, axis=1)
     out[f"n{AK4}_btag_medium"] = ak.sum(jets.scoutUParT_probb > 0.5, axis=1)
+    # Not legacy: b tagging with b-vs-all working points (the two counts above stay for the BDTs).
+    out.update(btag_variables(jets, jets_loose))
 
     # Resolved W/Z -> jj candidate among the first four resolved AK4 jets.
     resolved = obj[f"ak4_{suffix}"]  # ak4_resolved_c2 has the ak4_c2 selection

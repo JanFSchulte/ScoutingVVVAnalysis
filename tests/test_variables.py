@@ -4,13 +4,16 @@ import pytest
 from coffea.nanoevents.methods import candidate
 
 from vvv.variables import (
+    BTAG_WP,
     DEF,
     Kin,
     _event_shapes,
     _nth_max,
     _safe_div,
     best_wz_dijet,
+    btag_variables,
     symmetric_eigenvalues3,
+    upart_bvsall,
 )
 
 ak.behavior.update(candidate.behavior)
@@ -85,3 +88,29 @@ def test_event_shapes_need_two_objects():
     zero = Kin(ak.Array([0.0]), ak.Array([0.0]), ak.Array([0.0]), ak.Array([0.0]))
     s, a, p = _event_shapes([one, zero])
     assert (s[0], a[0], p[0]) == (-1.0, -1.0, -1.0)
+
+
+def _tagged_jets(*events):
+    """Jets carrying only UParT outputs, from per-jet (probb, probbb, probleptonicB, probc, probg, probuds)."""
+    names = ("probb", "probbb", "probleptonicB", "probc", "probg", "probuds")
+    return ak.zip({f"scoutUParT_{n}": ak.Array([[j[i] for j in ev] for ev in events]) for i, n in enumerate(names)})
+
+
+def test_upart_bvsall_sums_b_classes():
+    j = _tagged_jets([(0.2, 0.1, 0.1, 0.2, 0.2, 0.2), (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)], [])
+    assert ak.flatten(upart_bvsall(j)).tolist() == pytest.approx([0.4, DEF])
+
+
+def test_btag_variables_working_points():
+    lo, md, tt = BTAG_WP["loose"], BTAG_WP["medium"], BTAG_WP["tight"]
+    assert lo < md < tt
+    jet = lambda d: (d, 0.0, 0.0, 0.0, 0.0, 1.0 - d)  # noqa: E731
+    cleaned = _tagged_jets([jet(lo - 0.01), jet(md + 0.01)], [jet(tt + 0.01)], [])
+    loose = _tagged_jets([jet(lo - 0.01), jet(md + 0.01), jet(lo + 0.01)], [jet(tt + 0.01)], [jet(0.95)])
+    out = btag_variables(cleaned, loose)
+    assert out["ScoutingPFJetRecluster2_scoutUParT_bvsall_max"].tolist() == pytest.approx([md + 0.01, tt + 0.01, DEF])
+    assert out["nScoutingPFJetRecluster2_bvsall_loose"].tolist() == [1, 1, 0]
+    assert out["nScoutingPFJetRecluster2_bvsall_medium"].tolist() == [1, 1, 0]
+    assert out["nScoutingPFJetRecluster2_bvsall_tight"].tolist() == [0, 1, 0]
+    assert out["nScoutingPFJetRecluster2_bvsall_loose_dR0p4"].tolist() == [2, 1, 1]
+    assert out["nScoutingPFJetRecluster2_bvsall_tight_dR0p4"].tolist() == [0, 1, 1]
