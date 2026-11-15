@@ -5,6 +5,8 @@ events passing every category threshold but the msoftdrop_1 window, with 20 <= m
 GeV, their out-of-fold proba_<class> and the weight (x lumi, x skim prescale). The scan events are
 those inside the msoftdrop_1 threshold window, the ABCD control events those outside it and
 strictly inside a control window (as the legacy loader). A class is signal if all its samples are.
+Extra thresholds (training-config format, e.g. a b-veto {branch: [null, t]}) cut every event,
+scan and control alike, before that split.
 """
 
 import json
@@ -19,10 +21,11 @@ from vvv.sr.optimise import ScanInputs
 MASS_BRANCH = "ScoutingFatPFJetRecluster_msoftdrop_1"
 
 
-def load_skim_inputs(cfg, skim_dir, category, training_config, catalogue=None, log=print):
+def load_skim_inputs(cfg, skim_dir, category, training_config, catalogue=None, log=print,
+                     extra_thresholds=None):
     """ScanInputs of one category from <skim_dir>/<sample>/<category>/nominal/ for the samples of
     the training config's class_groups bar the category's exclude_samples (weights as stored:
-    already x lumi)."""
+    already x lumi). extra_thresholds {branch: cond} (threshold_mask semantics) drops events first."""
     from vvv.samples import load_samples
 
     catalogue = catalogue or load_samples()
@@ -33,7 +36,9 @@ def load_skim_inputs(cfg, skim_dir, category, training_config, catalogue=None, l
     window = tcfg["categories"][category]["thresholds"][MASS_BRANCH]
     excluded = set(tcfg["categories"][category].get("exclude_samples", []))
     signal = [all(catalogue[s].kind == "signal" for s in members) for members in groups.values()]
+    extra = dict(extra_thresholds or {})
     columns = [f"proba_{c}" for c in CLASSES] + ["weight", MASS_BRANCH]
+    read_columns = columns + [b for b in extra if b not in columns]
     parts = []
     for idx, members in enumerate(groups.values()):
         for sample in members:
@@ -45,7 +50,11 @@ def load_skim_inputs(cfg, skim_dir, category, training_config, catalogue=None, l
             if not path.exists():
                 log(f"  {sample}: no {category} events")
                 continue
-            t = ds.dataset(path).to_table(columns=columns)
+            t = ds.dataset(path).to_table(columns=read_columns)
+            if extra:
+                n_before = t.num_rows
+                t = t.filter(threshold_mask({b: t[b].to_numpy() for b in extra}, extra))
+                log(f"  {sample}: extra thresholds keep {t.num_rows} of {n_before} events")
             parts.append({"proba": np.column_stack([t[c].to_numpy() for c in columns[:len(CLASSES)]]),
                           "weight": t["weight"].to_numpy(), "msd": t[MASS_BRANCH].to_numpy(),
                           "class_idx": np.full(t.num_rows, idx), "sample": np.full(t.num_rows, sample, dtype=object)})

@@ -20,6 +20,7 @@ def _setup(tmp_path):
         table = {f"proba_{k}": proba[:, i] for i, k in enumerate(CLASSES)}
         table["weight"] = np.full(n, 2.0)
         table[MASS_BRANCH] = np.linspace(20, 249, n)
+        table["bvsall"] = np.where(np.arange(n) % 4 == 0, -99.0, np.arange(n) % 2 * 0.6)
         d = tmp_path / "skims" / f"s_{c}" / "cat" / "nominal"
         d.mkdir(parents=True)
         pq.write_table(pa.table(table), d / "part-00000.parquet")
@@ -43,3 +44,18 @@ def test_scan_and_control_split(tmp_path):
     low = np.count_nonzero((msd > 20) & (msd < 50))
     high = np.count_nonzero((msd > 150) & (msd < 250))
     assert np.bincount(split.control["window"]).tolist() == [6 * low, 6 * high]
+
+
+def test_extra_thresholds_cut_scan_and_control(tmp_path):
+    tcfg, catalogue = _setup(tmp_path)
+    msd = np.linspace(20, 249, 200)
+    b = np.where(np.arange(200) % 4 == 0, -99.0, np.arange(200) % 2 * 0.6)
+    keep = b < 0.5  # [null, 0.5]: upper bound exclusive, the -99 default (no jet) passes
+    abcd = SRConfig.from_dict({"lumi": 1.0, "abcd_uncertainty": {
+        "branch": MASS_BRANCH, "control_window": [[20.0, 50.0], [150.0, 250.0]], "nonclosure": 0.2}})
+    out = load_skim_inputs(abcd, tmp_path / "skims", "cat", tcfg, catalogue, log=lambda m: None,
+                           extra_thresholds={"bvsall": [None, 0.5]})
+    assert len(out.weight) == 6 * np.count_nonzero(keep & (msd > 50) & (msd < 150))
+    low = np.count_nonzero(keep & (msd > 20) & (msd < 50))
+    high = np.count_nonzero(keep & (msd > 150) & (msd < 250))
+    assert np.bincount(out.control["window"]).tolist() == [6 * low, 6 * high]

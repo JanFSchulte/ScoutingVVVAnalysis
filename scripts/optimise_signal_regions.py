@@ -8,9 +8,12 @@ and sigma_B terms, Z_comb before / after refinement, candidate pool, branch-and-
 runtime, peak RSS). --cells runs the coarse stage on occupied coarse-grid cells (much faster).
 --deterministic sets tie_break = "deterministic" (vvv.sr.optimise): results independent of event
 order, cells vs events and hardware; the default "legacy" reproduces signal_region_hist.py.
+--extra-thresholds (with --skim-dir) adds cuts in the training-config threshold format, e.g. a
+b-veto '{"ScoutingPFJetRecluster2_scoutUParT_bvsall_max_dR0p4": [null, 0.2]}' (JSON or a file).
 
 Usage: python scripts/optimise_signal_regions.py CONFIG [--legacy-bdt-root DIR | --skim-dir DIR --training-config JSON --category CAT] [--output-dir DIR]
                                                      [--cells] [--deterministic] [--threads N]
+                                                     [--extra-thresholds JSON]
 """
 
 import argparse
@@ -40,6 +43,8 @@ def main():
     p.add_argument("--cells", action="store_true", help="coarse stage on coarse-grid cells")
     p.add_argument("--deterministic", action="store_true", help='tie_break = "deterministic" (overrides the config)')
     p.add_argument("--threads", type=int, help="default: the config's max_threads")
+    p.add_argument("--extra-thresholds", help="with --skim-dir: JSON {branch: [lo, hi]} (or a file of it) "
+                   "applied to every event, as the training-config thresholds")
     p.add_argument("--no-fingerprint", action="store_true", help="skip the score-cache / model fingerprint check")
     args = p.parse_args()
 
@@ -57,10 +62,16 @@ def main():
         p.error("no --skim-dir, no --legacy-bdt-root and no bdt_root in the config")
     log(f"SR optimisation: config={args.config}, lumi={cfg.lumi}, n_signal_regions={cfg.n_signal_regions}, "
         f"input={bdt_root}, cells={args.cells}, tie_break={cfg.tie_break}")
+    extra = None
     if args.skim_dir:
         if not (args.training_config and args.category):
             p.error("--skim-dir needs --training-config and --category")
-        inputs = load_skim_inputs(cfg, args.skim_dir, args.category, args.training_config, log=log)
+        if args.extra_thresholds:
+            text = args.extra_thresholds
+            extra = json.loads(Path(text).read_text() if Path(text).is_file() else text)
+            log(f"extra thresholds: {extra}")
+        inputs = load_skim_inputs(cfg, args.skim_dir, args.category, args.training_config, log=log,
+                                  extra_thresholds=extra)
     else:
         inputs = load_legacy_inputs(cfg, bdt_root, sample_config=args.sample_config,
                                     check_fingerprint=not args.no_fingerprint, log=log)
@@ -70,6 +81,7 @@ def main():
     axis_names = report["axes"]
     write_csv(args.output_dir / "signal_region.csv", bins, axis_names)
     report.update({"config": str(args.config), "bdt_root": str(bdt_root), "total_seconds": time.time() - t0,
+                   "extra_thresholds": extra,
                    "load_seconds": t_load,
                    "peak_rss_gb": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1e6})
     (args.output_dir / "signal_region_report.json").write_text(json.dumps(report, indent=1, default=float))
