@@ -223,6 +223,12 @@ pixi run python scripts/optimise_signal_regions.py configs/signal_regions/booste
 pixi run python scripts/estimate_qcd.py <config> --output-dir <dir> [--plots]
 ```
 
+`estimate_qcd.py --skim-dir ... --control-region 'Top>=0.95'` makes score selections the pass regions
+(vvv.background.control_regions), with every SR box vetoed and the data unblinded (outside the boxes;
+asserted per file): the top-enriched regions of `scripts/top_norm.py`, which measures a free Top
+normalisation (datacard `rate_params`) per category and in all five together
+(`configs/top_norm/top_regions*.json`; `scripts/top_region_scan.py`, `scripts/top_region_mass_scale.py`).
+
 Both tools also have a legacy mode, which reads the legacy BDT outputs or histograms and was used
 for the closure tests below. `estimate_qcd.py` takes its events from the legacy score cache, the
 fit-region skims (`--skim-dir`) or the `vvv run` histograms (`--hists`, see below).
@@ -234,7 +240,9 @@ same `config.json` (per-channel `qcd_abcd_yields.root` and the six `*_syst_yield
 `scripts/run_combine.py <output_dir>/datacards.json` runs `combine.C`'s Combine commands
 (significance, AsymptoticLimits; with data the masked background-only and post-fit results).
 `scripts/sync_datacards.py configs/datacards_sync.json` checks them card for card against
-`combine.C`. `scripts/fitcheck_massfit.py SPEC` drives `combine.C` itself for quick expected
+`combine.C`. An extension combine.C does not have: `rate_params` in the config, a free normalisation
+of a background class shared by a set of channels (e.g. `top_norm` of Top; its xsec row dropped); without
+it the cards are unchanged. `scripts/fitcheck_massfit.py SPEC` drives `combine.C` itself for quick expected
 sensitivity comparisons of input variants (e.g. `configs/fitcheck/baseline.json`).
 
 ### Systematic uncertainties and the combine.C inputs
@@ -359,6 +367,11 @@ Before unblinding:
 - [ ] Add Z(->nunu)+jets MC (missing in legacy too) and recheck the unresolved SR1 sideband excess;
       retrain/re-optimise if the background changes.
 - [ ] boosted3 SR4 sideband excess (data/MC ~1.7, mostly top MC): top normalisation from a control region.
+      Top regions outside the SR boxes (p(Top) >= 0.95, `scripts/top_norm.py`, 2026-11-16,
+      `${VVV_WORK}/top_norm/`): the five per-category mass-fit values are incompatible (0.64-1.09, chi2 37/4),
+      driven by a top mass-shape mismodelling (data/MC 1.15 -> 0.7 over 20-250 GeV in 1lep) and the
+      p(Top) score (one-bin 1lep+2lep 0.96 +- 0.03 at c = 0.95, 1.13 at 0.90, 0.82 at 0.98). Needs the
+      JMS 1.049 re-skim, jet systematics for these regions and a top-pT study before a top constraint.
 - [x] Data mass-fit inputs: MC at the data's luminosity (54.2 fb^-1) by default when data is included
       (`estimate_qcd.py --data-skim-dir`, also with `--hists`; `--lumi` overrides). Final inputs:
       `${VVV_WORK}/qcd_est/baseline_hists_data/`.
