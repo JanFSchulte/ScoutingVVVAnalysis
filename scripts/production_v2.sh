@@ -21,7 +21,7 @@
 #      (the 22 files of data/filelists/data_2024.excluded.json are dropped by vvv run, as before)  ~1 day
 #   f  SR optimisation with the baseline SR configs (configs/signal_regions/<c>.json, deterministic, --cells),
 #      boosted2_unresolved last (cells mode peaks at ~67 GB RSS)                                 ~40 min
-#   g  reference transfer factors of the step-f SR boxes loosened x2, x3 (scripts/reference_tf.py --loosen),
+#   g  reference transfer factors of the step-f SR boxes loosened x2, x3 (unresolved: x2 only, as the baseline),
 #      SR configs with those TFs (${VVV_WORK}/sr/baseline_v2_configs) and the re-optimisation of the ABCD
 #      categories -> the final SRs ${VVV_WORK}/sr/baseline_v2/<c>/signal_region.csv (1lep/2lep: step f)  ~1.5 h
 #   h  histogram pass with the v2 models and SRs (jet variations, pileup, theory, toppt) of all MC, one pickle per
@@ -225,9 +225,11 @@ if want g; then
   for c in $ABCD; do
     point=$(python3 -c "import json;print(json.load(open('configs/signal_regions/$c.json'))['legacy_point'])")
     out=$V/sr/baseline_v2_reftf/${c}_loosened.json
+    # as the baseline: x2 and x3 loosening, but x2 only for unresolved (its x3 TF_MC fit is poor, chi2/ndf ~190/20)
+    loosen="2 3"; [ $c = boosted2_unresolved ] && loosen="2"
     [ -f $out ] || pixi run python scripts/reference_tf.py $LEGACY/selections/BDT/study_boosted3/sr_granularity/$point/qcd_est.json \
         --skim-dir $DEP/skims_mc_fit_v2 --training-config $TCFG --category $c --output-dir $V/sr/baseline_v2_reftf \
-        --sr-csv $SR0/$c/signal_region.csv --loosen 2 3 2>&1 | grep loosen
+        --sr-csv $SR0/$c/signal_region.csv --loosen $loosen 2>&1 | grep loosen
     [ -f $out ] || die "reference TFs of $c failed"
     # the baseline config with abcd_uncertainty.transfer_factors = the mean model TF over the loosening factors
     python3 - $c $out $SRC/$c.json <<'PY' || die "SR config $c"
