@@ -1,6 +1,9 @@
 """The six *_syst_yields.json inputs of the legacy combine.C (theory_syst_json, pileup_syst_json,
 jes_syst_json, jer_syst_json, jms_syst_json, jmr_syst_json) from `vvv run` histogram pickles
-(vvv.stats.systematics: port of legacy theory_syst.py, pileup_syst.py and jes/jer/jms/jmr_syst.py).
+(vvv.stats.systematics: port of legacy theory_syst.py, pileup_syst.py and jes/jer/jms/jmr_syst.py),
+and toppt_syst_yields.json (top-pT reweighting of the ttbar samples; not in legacy, read by the Python
+datacard writer through the config key toppt_syst_json). Histograms made without top-pT reweighting
+(--top-pt none, or older pickles) have no toppt variations: leave toppt out of --systs for them.
 
 HISTS are pickles or directories of pickles (searched recursively); a pickle may hold several datasets,
 and a dataset spread over several pickles is added up. Every MC dataset gets pileup and jet entries,
@@ -11,7 +14,7 @@ record). The msoftdrop_1 window of each category comes from --training-config. W
 
 Usage: pixi run python scripts/make_syst_yields.py HISTS... --signal-regions CAT=CSV [...]
            --training-config configs/training/baseline.json --output-dir DIR
-           [--samples S ...] [--systs theory,pileup,jes,jer,jms,jmr] [--lumi 255.8]
+           [--samples S ...] [--systs theory,pileup,jes,jer,jms,jmr,toppt] [--lumi 255.8]
            [--min-region-events 10] [--pdf-method hessian_symmetric] [--mass-fit 20,250,10]
 """
 
@@ -35,7 +38,7 @@ def main():
     p.add_argument("--training-config", type=Path, required=True, help="the msoftdrop_1 threshold window per category")
     p.add_argument("--output-dir", type=Path, required=True)
     p.add_argument("--samples", nargs="*", help="only these MC samples (default: every MC dataset of the histograms)")
-    p.add_argument("--systs", default="theory,pileup,jes,jer,jms,jmr")
+    p.add_argument("--systs", default="theory,pileup,jes,jer,jms,jmr,toppt")
     p.add_argument("--lumi", type=float, help="fb^-1 of the histograms, for pickles that do not record it "
                    "(default 255.8, the vvv run default)")
     p.add_argument("--min-region-events", type=int, default=10, help="legacy min_region_events (n_eff fallback)")
@@ -45,12 +48,12 @@ def main():
     args = p.parse_args()
 
     from vvv.samples import load_samples
-    from vvv.stats.systematics import MASS_BRANCH, SYSTS, HistOutputs, SystConfig, build, summarise, write
+    from vvv.stats.systematics import ALL_SYSTS, MASS_BRANCH, HistOutputs, SystConfig, build, summarise, write
 
     t0 = time.time()
     systs = tuple(s for s in args.systs.split(",") if s)
-    if not set(systs) <= set(SYSTS):
-        p.error(f"--systs: unknown {sorted(set(systs) - set(SYSTS))}")
+    if not set(systs) <= set(ALL_SYSTS):
+        p.error(f"--systs: unknown {sorted(set(systs) - set(ALL_SYSTS))}")
     tcfg = json.loads(args.training_config.read_text())
     categories = {}
     for item in args.signal_regions:

@@ -384,3 +384,38 @@ def test_rate_params_channels_and_validation(tmp_path):
         with pytest.raises(CardError, match="not a background class"):
             write_all(load_config(make_config(tmp_path, root, reg, rate_params=[{"name": "x", "class": cls}]),
                                   log=lambda m: None), log=lambda m: None)
+
+
+# -------------------- top-pT nuisance (toppt_syst_json, not in combine.C) --------------------
+
+
+def test_toppt_row_optional(tmp_path):
+    root, reg = make_inputs(tmp_path, qcd_from_mc=True)
+
+    def entry(up, down):
+        node = {"yield": 1.0, "sumw2": 0.01, "yield_toppt_up": up, "yield_toppt_down": down, "sumw2_toppt_up": 0.01,
+                "sumw2_toppt_down": 0.01}
+        return {**node, "min_region_events": 10, "sr_csv_hash": "0000000000abc",
+                "regions": {"1": dict(node), "2": dict(node)}}
+
+    # ttbar-like top1 varied, every other sample with ratio-1 entries (make_syst_yields.py --systs toppt)
+    payload = {s: {"cat": entry(1.2, 0.9) if s == "top1" else entry(1.0, 1.0)} for s in SAMPLES}
+    (tmp_path / "toppt.json").write_text(json.dumps(payload))
+    every = ["lumi", "trigger", "xsec", "autoMCStats"]
+    ref = write_all(load_config(make_config(tmp_path, root, reg, output_dir="ref", enabled_nuisances=every),
+                                log=lambda m: None), log=lambda m: None)
+    m = write_all(load_config(make_config(tmp_path, root, reg, enabled_nuisances=every + ["toppt"],
+                                          toppt_syst_json="toppt.json"), log=lambda m: None), log=lambda m: None)
+    lines, _ = card(m, "mc_combined_combined")
+    ref_lines, _ = card(ref, "mc_combined_combined")
+    # top1 + top2 merged: up (1.2 + 1) / 2, down (0.9 + 1) / 2; "-" for the processes without top-pT reweighting
+    assert cell(lines, "toppt", "cat_sr1_m00", "bkg_top") == "0.950000/1.100000"
+    assert cell(lines, "toppt", "cat_sr1_m00", "signal") == "-"
+    assert [line for line in lines if not line.startswith(("toppt ", "shapes ", "#"))] == \
+        [line for line in ref_lines if not line.startswith(("shapes ", "#"))]
+    # not enabled: not read; an empty enabled_nuisances (= all) without the key skips it (sync_datacards.py cases)
+    cfg = load_config(make_config(tmp_path, root, reg, enabled_nuisances=every, toppt_syst_json="toppt.json"),
+                      log=lambda m: None)
+    assert "toppt" not in cfg.syst_sums
+    with pytest.raises(CardError, match="toppt_syst_json is not set"):
+        load_config(make_config(tmp_path, root, reg, enabled_nuisances=["toppt"]), log=lambda m: None)

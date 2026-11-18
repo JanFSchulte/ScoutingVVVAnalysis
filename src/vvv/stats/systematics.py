@@ -7,7 +7,8 @@ re-read the converted trees; here every number comes from the histograms of one 
 - mass[dataset, category, region, syst, mass]: syst = nominal, the eight jet variations
   (<jes|jer|jms|jmr>_<up|down>, each with its own selection, classifier scores and msoftdrop_1) and
   pileup_up / pileup_down (nominal events, weight x the varied / nominal pileup weight, each
-  normalised to its own all-generated-event mean);
+  normalised to its own all-generated-event mean); for the ttbar samples with top-pT reweighting
+  toppt_up / toppt_down (w_top^2 / <w_top^2> and no reweighting, vvv.weights);
 - LHEScaleWeight [9], LHEPdfWeight [101], LHEPdfWeightAlphaS [2], PSWeight [4] as
   [dataset, category, region, member, mass]: nominal events, weight x member / its generator-level
   mean (Runs-tree sums), so every variation changes the selection efficiency only.
@@ -26,6 +27,9 @@ process (yields per fb^-1, i.e. the histogram sums / lumi, and their sums of squ
 - jes/jer/jms/jmr: <s>_up = sum w (variation) / sum w (nominal) in the same region, each event in the
   region its own configuration puts it in;
 - pileup: pu_up / pu_down = sum w x r_up / sum w;
+- toppt (not in legacy): toppt_up / toppt_down = sum w x r_up / sum w for the ttbar samples
+  (vvv.weights.TOP_PT_SAMPLES); every other MC sample gets an entry with its nominal sums as the
+  varied ones (ratio 1), so the merged kappa of a process with single top and ttbar is defined;
 - theory: member ratios Y_i / Y_0; PDF hessian_symmetric sigma = sqrt(sum_{i=1..100} (r_i - r_0)^2)
   (mc_replica: half the 16th-84th interval of the sorted members) with alpha_s (r_up - r_down) / 2 in
   quadrature, pdf_up/down = centre +- sigma; scale: envelope (max / min) of the 7 (mu_R, mu_F)
@@ -60,7 +64,10 @@ import numpy as np
 
 MASS_BRANCH = "ScoutingFatPFJetRecluster_msoftdrop_1"
 JET_SYSTS = ("jes", "jer", "jms", "jmr")
-SYSTS = ("theory", "pileup") + JET_SYSTS
+SYSTS = ("theory", "pileup") + JET_SYSTS  # the six combine.C inputs (the default)
+# Not in legacy; variations only some samples have: the samples without them use the nominal sums (ratio 1).
+PARTIAL_SYSTS = {"toppt": ("toppt_up", "toppt_down")}
+ALL_SYSTS = SYSTS + tuple(PARTIAL_SYSTS)
 MEMBER_SETS = {"pdf": "LHEPdfWeight", "alphas": "LHEPdfWeightAlphaS", "scale": "LHEScaleWeight", "ps": "PSWeight"}
 N_MEMBERS = {"pdf": 101, "alphas": 2, "scale": 9, "ps": 4}
 SCALE_VALID = [0, 1, 3, 4, 5, 7, 8]
@@ -367,9 +374,10 @@ def _sample_entry(make, levels, sr_ids, csv_hash, cfg, mass_branch=MASS_BRANCH):
     return entry
 
 
-def category_entries(cell, sr_ids, csv_hash, cfg, systs=SYSTS, has_theory=False, where=""):
+def category_entries(cell, sr_ids, csv_hash, cfg, systs=SYSTS, has_theory=False, where="", has_toppt=False):
     """{syst: entry} of one sample and category (no entry without a positive inclusive nominal yield,
-    as legacy; theory only for samples with theory weights)."""
+    as legacy; theory only for samples with theory weights; toppt from the toppt_up/down histograms for
+    the samples with top-pT reweighting (has_toppt), else the nominal sums as both variations)."""
     if not cell.has("nominal"):
         return {}
     levels = _levels(cell, sr_ids, cfg)
@@ -396,7 +404,13 @@ def category_entries(cell, sr_ids, csv_hash, cfg, systs=SYSTS, has_theory=False,
                                                                                           f"{syst}_down")
             names = (f"{src}_up", f"{src}_down")
             missing = [n for n in names if not cell.has(n)]
-            if missing:
+            if syst in PARTIAL_SYSTS and not has_toppt:
+                names = ("nominal", "nominal")
+            elif syst in PARTIAL_SYSTS and (missing or not all(cell.total(n, *levels["inclusive"])[0] != 0.0
+                                                                   for n in names)):
+                raise ValueError(f"{where}: no (or empty) {list(names)} histograms; they were made without top-pT "
+                                 "reweighting (vvv run --top-pt none, or before it existed): leave toppt out of --systs")
+            elif missing:
                 raise ValueError(f"{where}: no {missing} histograms (vvv run with --no-jet-variations?)")
 
             def make(level, fallback, flag, names=names, up_key=up_key, down_key=down_key):
@@ -407,10 +421,13 @@ def category_entries(cell, sr_ids, csv_hash, cfg, systs=SYSTS, has_theory=False,
     return out
 
 
-def build(outputs, categories, cfg, catalogue, samples=None, systs=SYSTS, log=print):
+def build(outputs, categories, cfg, catalogue, samples=None, systs=SYSTS, log=print, top_pt_samples=None):
     """{syst: {sample: {category: entry}}} for the MC samples of the histograms (or `samples`).
 
-    categories: {category: (signal_region.csv, msoftdrop_1 window)}."""
+    categories: {category: (signal_region.csv, msoftdrop_1 window)}; top_pt_samples: the samples with
+    top-pT reweighting (default vvv.weights.TOP_PT_SAMPLES)."""
+    if top_pt_samples is None:
+        from vvv.weights import TOP_PT_SAMPLES as top_pt_samples
     datasets = outputs.datasets()
     mc = [d for d in datasets if d in catalogue and catalogue[d].is_mc]
     unknown = sorted(set(datasets) - set(catalogue))
@@ -430,7 +447,7 @@ def build(outputs, categories, cfg, catalogue, samples=None, systs=SYSTS, log=pr
         for sample in mc:
             cell = CellHists.from_outputs(outputs, sample, category, sr_ids)
             entries = category_entries(cell, sr_ids, csv_hash, ccfg, systs, catalogue[sample].has_theory_weights,
-                                       f"{sample}/{category}")
+                                       f"{sample}/{category}", has_toppt=sample in top_pt_samples)
             for syst, entry in entries.items():
                 result[syst].setdefault(sample, {})[category] = entry
             n += bool(entries)

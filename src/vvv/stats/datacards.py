@@ -33,6 +33,12 @@ channels (default: all) and every MC process whose samples are all in the class 
 the sample scope); the same name in several channels is one parameter. drop_xsec (default true) removes the
 xsec_<process> lnN cells of those processes in those channels, which a free normalisation makes redundant.
 
+A second extension: the top-pT reweighting nuisance (row toppt, after jmr), an lnN from the toppt_syst_yields.json
+of scripts/make_syst_yields.py given as "toppt_syst_json". It is optional: without that key the nuisance is off
+even when enabled_nuisances is empty (= all), so combine.C configs give the same cards; listing "toppt" in
+enabled_nuisances without the key is an error. Samples without top-pT reweighting carry ratio-1 entries, and a
+process whose merged kappa is exactly 1/1 gets "-".
+
 Not ported: the one-bin-per-SR cards of writeChannelDatacard (the ABCD union and per-SR ABCD
 qcd_abcd_yields.root, use_root_covariance eigen-modes, zero-count gmN floors). No production point
 uses them; a channel without massfit inputs raises NotImplementedError. eigen_rel_cutoff and
@@ -67,6 +73,9 @@ RATIO_NUISANCES = (
     ("jer", "jer_syst_json", "mode 12 (jer_syst.py)", "jer_up", "jer_down", False, "updown"),
     ("jms", "jms_syst_json", "mode 13 (jms_syst.py)", "jms_up", "jms_down", False, "updown"),
     ("jmr", "jmr_syst_json", "mode 14 (jmr_syst.py)", "jmr_up", "jmr_down", False, "updown"),
+    # Not in combine.C: on only when its JSON is configured (optional).
+    ("toppt", "toppt_syst_json", "scripts/make_syst_yields.py --systs toppt", "toppt_up", "toppt_down", False,
+     "updown", True),
 )
 OTHER_NUISANCES = ("lumi", "trigger", "xsec", "autoMCStats", "zero_count_floor", "qcd_abcd_stat",
                    "qcd_abcd_nonclosure")
@@ -86,6 +95,7 @@ class RatioSpec:
     down_key: str
     theory: bool
     reduction: str
+    optional: bool = False  # off unless its config key is set (not a combine.C nuisance)
 
 
 RATIO_SPECS = tuple(RatioSpec(*row) for row in RATIO_NUISANCES)
@@ -381,6 +391,8 @@ def load_config(path, output_dir=None, log=log_message):
     parsed = {}
     for spec in RATIO_SPECS:
         if not cfg.enabled(spec.nuisance):
+            continue
+        if spec.optional and spec.config_key not in payload and spec.nuisance not in cfg.enabled_nuisances:
             continue
         if spec.config_key not in payload:
             raise CardError(f"nuisance '{spec.nuisance}' is enabled but {spec.config_key} is not set in config.json")
@@ -1255,6 +1267,8 @@ def massfit_card_text(cfg, reg, ch, procs, bins, shape_path, fit_qcd, log=log_me
                     kappas[key] = process_kappa(spec, sums, ch.name, procs[p].name, procs[p].member_samples,
                                                 reg.samples, cell_yield, e.value, "window", sr_id, -1, count)
                 k = kappas[key]
+            if spec.optional and k.up == 1.0 and k.down == 1.0:
+                return "-"
             return f"{fixed6(k.down)}/{fixed6(k.up)}" if k.active else "-"
 
         if spec.nuisance == "theory_scale":
