@@ -15,7 +15,8 @@ for every category:
   gets its SR bin_index (0 = outside every SR box), and the mass-fit histogram
   (dataset, category, region, syst, mass) is filled for the configuration and,
   at nominal, for every weight variation; theory members fill their own
-  histograms with a member axis. For the smoothed mass-fit templates (legacy qcd_est.py
+  histograms with a member axis. Weight variations: pileup_up/down for all MC, toppt_up/down for
+  the ttbar samples with top-pT reweighting (top_pt, vvv.weights). For the smoothed mass-fit templates (legacy qcd_est.py
   massfit smooth_templates), mass_smooth[dataset, category, factor, region, mass] holds, per SR
   box loosened by each factor in smooth_factors (lower bounds / f, upper bounds x f capped at 1),
   the nominal MC events in the loosened box and outside the other boxes.
@@ -109,6 +110,7 @@ class AnalysisProcessor(processor.ProcessorABC):
         blind=True,
         blind_window=(50.0, 150.0),
         smooth_factors=(2.0,),
+        top_pt="sqrt_product",
     ):
         """
         samples: {name: Sample}; metadata: {name: metadata record} (MC);
@@ -116,7 +118,8 @@ class AnalysisProcessor(processor.ProcessorABC):
         signal_regions: {category: [(bin_index, {class: (lo, hi)})]};
         skim_cut: {category: thresholds}: skim only events passing the thresholds other than
         the mass-fit branch, with the mass-fit branch inside the mass axis (what _fill keeps);
-        smooth_factors: SR-box loosening factors of the mass_smooth histogram (legacy default 2).
+        smooth_factors: SR-box loosening factors of the mass_smooth histogram (legacy default 2);
+        top_pt: top-pT reweighting of the ttbar samples, "sqrt_product" (default), "product" or None.
         """
         self.cfg = cfg
         self.samples = samples
@@ -135,6 +138,7 @@ class AnalysisProcessor(processor.ProcessorABC):
         self.blind = blind
         self.blind_window = blind_window
         self.smooth_factors = tuple(float(f) for f in smooth_factors)
+        self.top_pt = None if top_pt in (None, "none") else top_pt
         self._selection = None
         self._models = None
 
@@ -174,7 +178,7 @@ class AnalysisProcessor(processor.ProcessorABC):
         if len(events) == 0:
             return out
 
-        weights = SampleWeights(sample, self.metadata.get(dataset, {}))
+        weights = SampleWeights(sample, self.metadata.get(dataset, {}), top_pt=self.top_pt)
         w_nominal = weights.nominal(events) * (self.lumi_fb if sample.is_mc else 1.0)
         w_variations = weights.variations(events)
 

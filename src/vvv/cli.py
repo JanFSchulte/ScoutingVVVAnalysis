@@ -181,6 +181,8 @@ def run(
     redirector: str = typer.Option("auto", help='"auto" (EOS / global), or a prefix such as ' + XCACHE),
     metadata_dir: Path = METADATA_DIR,
     unblind: bool = False,
+    top_pt: str = typer.Option("sqrt_product", help="top-pT reweighting of ttbar_had/semilep/2l2nu: sqrt_product "
+                               "(sqrt(SF(t) SF(tbar)), CMS TOP), product, or none; needs the metadata top_pt record"),
     xrootd_timeout: int = 300,
     batch_files: int = typer.Option(None, help="with --skim-dir: process each sample in batches of N files, "
                                     "each resumable on its own (large samples over unreliable links)"),
@@ -193,7 +195,10 @@ def run(
     from vvv.processors.analysis import AnalysisProcessor
     from vvv.samples import load_samples
     from vvv.schema import VVVScoutingSchema
+    from vvv.weights import TOP_PT_MODES, TOP_PT_SAMPLES
 
+    if top_pt not in TOP_PT_MODES + ("none",):
+        raise typer.BadParameter(f"--top-pt must be one of {', '.join(TOP_PT_MODES + ('none',))}")
     catalogue = load_samples()
     meta = {}
     for name in samples:
@@ -202,6 +207,9 @@ def run(
             if not path.exists():
                 raise typer.BadParameter(f"{name}: run `vvv metadata {name}` first")
             meta[name] = json.loads(path.read_text())
+            if top_pt != "none" and name in TOP_PT_SAMPLES and "top_pt" not in meta[name]:
+                raise typer.BadParameter(f"{name}: {path} has no top-pT normalisation; rerun `vvv metadata {name} "
+                                         "--overwrite`, or --top-pt none")
     models = dict(item.split("=", 1) for item in model_dir)
     regions = {cat: load_signal_regions(p) for cat, p in (item.split("=", 1) for item in signal_regions)}
     proc = AnalysisProcessor(DEFAULT, catalogue, meta, lumi, models=models, signal_regions=regions,
@@ -209,11 +217,12 @@ def run(
                              skim_prescale=json.loads(skim_prescale.read_text())["prescale"] if skim_prescale else None,
                              skim_theory=skim_theory,
                              skim_cut={c: v["thresholds"] for c, v in json.loads(skim_cut.read_text())["categories"].items()}
-                             if skim_cut else None, jet_variations=jet_variations, smooth_factors=smooth_factor)
+                             if skim_cut else None, jet_variations=jet_variations, smooth_factors=smooth_factor,
+                             top_pt=top_pt)
     # Provenance in every output pickle: the luminosity and the signal regions of the histograms.
     provenance = {"lumi_fb": lumi, "signal_regions": {cat: {"csv": str(p), "sha256": _sha256(p)} for cat, p in
                                                       (item.split("=", 1) for item in signal_regions)},
-                  "models": models}
+                  "models": models, "top_pt": top_pt}
     if skim_dir is None:
         fileset = {
             name: {"files": {f: "Events" for f in _drop_excluded(name, _load_filelist(name, redirector)[::every_nth_file or 1][:max_files])[0]}}
@@ -244,7 +253,8 @@ def run(
             typer.echo(f"{name}: done, skipped")
             continue
         files = _load_filelist(name, redirector)[::every_nth_file or 1][:max_files]
-        extra = {k: v for k, v in (("every_nth_file", every_nth_file), ("skim_cut", str(skim_cut) if skim_cut else None)) if v}
+        extra = {k: v for k, v in (("every_nth_file", every_nth_file), ("skim_cut", str(skim_cut) if skim_cut else None),
+                                   ("top_pt", top_pt if name in TOP_PT_SAMPLES else None)) if v}
         if not batch_files:
             files, dropped = _drop_excluded(name, files)
             if dropped:
