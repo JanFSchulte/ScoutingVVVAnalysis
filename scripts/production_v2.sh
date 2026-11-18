@@ -77,15 +77,24 @@ gateway_wait() {  # facility outages: wait instead of failing every sample
         > /dev/null 2>&1; do log "gateway unreachable, waiting"; sleep 600; done; }
 
 sync_mirror() {  # at the start of a Dask step only; then restart the workers so they import the synced code
-  local rev; rev=$(git rev-parse HEAD)$(git status --porcelain --untracked-files=no | sha1sum | cut -c1-8)
+  local rev synced=0; rev=$(git rev-parse HEAD)$(git status --porcelain --untracked-files=no | sha1sum | cut -c1-8)
   if [ "$(cat $LOG/mirror.rev 2>/dev/null)" != "$rev" ]; then
     log "syncing the /work mirror ($rev)"
     bash scripts/sync_work_mirror.sh || die "mirror sync failed"
-    echo $rev > $LOG/mirror.rev
+    echo $rev > $LOG/mirror.rev; synced=1
   fi
   gateway_wait
-  pixi run python -c "from vvv.cli import _gateway_client; _gateway_client().restart()" || die "worker restart failed"
-  log "workers restarted"; }
+  # Client.restart waits for every nanny; some take longer than its default 120 s to shut down, so retry with a
+  # longer timeout, without waiting for all workers to come back
+  local i
+  for i in 1 2 3; do
+    pixi run python -c "from vvv.cli import _gateway_client; _gateway_client().restart(timeout=600, wait_for_workers=False)" \
+      > $LOG/restart.log 2>&1 && { log "workers restarted"; return; }
+    log "worker restart attempt $i failed: $(grep -oE 'TimeoutError.*' $LOG/restart.log | cut -c1-120)"; sleep 120
+  done
+  # an incomplete restart only matters if the mirror changed: then a worker could still hold the old code
+  [ $synced = 1 ] && die "worker restart failed after a mirror sync"
+  log "WARN: worker restart incomplete; the mirror is unchanged, so no worker can hold stale code: continuing"; }
 
 drain_start() {  # SRC DEST NAME: background drain loop of a staging area onto /depot (sets DRAIN = its PID)
   mkdir -p $1; rm -f $1/STOP
