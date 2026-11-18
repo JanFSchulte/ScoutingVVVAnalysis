@@ -94,7 +94,8 @@ builds the five categories for the nominal jets and the eight jet variations, co
 classifier inputs, weights and weight variations, and, for categories with a model, the K-fold
 scores, signal-region assignment and mass-fit histograms:
 
-- `mass[dataset, category, region, syst, mass]`: syst = nominal, jet variations, pileup up/down.
+- `mass[dataset, category, region, syst, mass]`: syst = nominal, jet variations, pileup up/down, and for the
+  ttbar samples toppt up/down.
 - `LHEScaleWeight`, `LHEPdfWeight`, `LHEPdfWeightAlphaS`, `PSWeight`
   `[dataset, category, region, member, mass]`: members normalised to their generator-level sums.
 - `mass_smooth[dataset, category, factor, region, mass]`: nominal MC in each SR box loosened by
@@ -109,6 +110,13 @@ category thresholds except the msoftdrop_1 window.
 Options:
 
 - **Luminosity.** MC is normalised to `--lumi` (default 255.8 fb^-1, the projection target).
+- **Top-pT reweighting.** ttbar_had, ttbar_semilep and ttbar_2l2nu (not single top) are reweighted by
+  w = sqrt(SF(t) SF(tbar)), SF(pT) = 0.103 exp(-0.0118 pT) - 0.000134 pT + 0.973 of the generator top and antitop
+  (last copies), divided by its genWeight-weighted mean over all generated events (`vvv metadata` stores it as
+  `top_pt`), so only the shape changes. `--top-pt product` uses SF(t) SF(tbar), `--top-pt none` switches it off.
+  Variations: `toppt_up` = w^2 / <w^2>, `toppt_down` = no reweighting (histogram syst axis and skim columns
+  `weight_toppt_up/down`). A ttbar metadata record without `top_pt` is refused: rerun `vvv metadata <s> --overwrite`.
+  On 2 ttbar_semilep files <w> = 0.989 and the selected yields drop by 3.5-5.2% (`toppt_up` about the same again).
 - **Blinding.** Data in an SR box inside the 50-150 GeV mass window is dropped unless `--unblind`.
 - **Dask.** `--gateway` runs on the user's Dask Gateway cluster.
 - **Redirector.** The default `--redirector auto` reads `/store/user/jschulte/` from Purdue EOS
@@ -187,6 +195,13 @@ pixi run python scripts/compact_skims.py /work/users/$USER/vvv/skims /depot/cms/
 /work/pixi/global/.pixi/envs/default/bin/python scripts/submit_training.py --logs <job id>
 ```
 
+`configs/training/baseline_v2.json` is `baseline.json` with the b-tag BDT inputs
+`nScoutingPFJetRecluster2_btag_loose/medium` (probb > 0.2/0.5) replaced by the UParT b-vs-all counts
+`nScoutingPFJetRecluster2_bvsall_loose/medium` (cleaned jets, `BTAG_WP`), skims in `${VVV_DEPOT}/skims_v2` and
+models in `${VVV_WORK}/models/baseline_v2`; the b veto and the budgets (hence `configs/skim_prescales.json`) are
+unchanged. `scripts/production_v2.sh` is the documented, resumable driver of the whole v2 chain (ttbar metadata,
+skims, training, scored MC and data skims, SRs, reference TFs, systematics histograms, QCD inputs, fits).
+
 Models land in the legacy layout: `<output_dir>/<category>/fold<r>/<category>_model.json`,
 `branch.json`, `selection.json`, plus `training_log.json`. `vvv run --model-dir
 <category>=<output_dir>` uses them directly. Events are assigned to folds by `event % 5`, for MC
@@ -248,7 +263,8 @@ sensitivity comparisons of input variants (e.g. `configs/fitcheck/baseline.json`
 ### Systematic uncertainties and the combine.C inputs
 
 One `vvv run` pass over all MC with every category's model and SR CSV gives both the mass-fit inputs
-and the six `*_syst_yields.json` files the legacy `combine.C` reads (`theory_syst_json`,
+and the six `*_syst_yields.json` files the legacy `combine.C` reads (plus `toppt_syst_yields.json` with
+`--systs ...,toppt`, see below) (`theory_syst_json`,
 `pileup_syst_json`, `jes_syst_json`, `jer_syst_json`, `jms_syst_json`, `jmr_syst_json`):
 
 ```bash
@@ -304,6 +320,13 @@ What every entry holds:
   n_eff = (sum w)^2 / sum w^2 < 10 takes the ratios of the next coarser region (flag
   `fallback_to_inclusive` / `fallback_to_mass_range`). `combine.C` applies the same rule again to the
   merged process sums.
+
+Top pT (not in legacy): `--systs theory,pileup,jes,jer,jms,jmr,toppt` also writes `toppt_syst_yields.json`
+(`toppt_up/down`); every MC sample without top-pT reweighting gets ratio-1 entries, so the merged kappa of a
+process mixing ttbar and single top is defined. Histograms made with `--top-pt none` (or before it existed) have
+no toppt variations: leave toppt out. combine.C cannot read it; the Python datacard writer adds the lnN row
+`toppt` when the config has `"toppt_syst_json"` (without the key the cards are unchanged, also with an empty
+`enabled_nuisances`).
 
 combine.C turns these into lnN rows, one per nuisance and theory_scale per process. Its
 mass-fit cards apply the SR-window kappa to every mass bin of the SR. With `--mass-fit` (bins equal
@@ -363,6 +386,9 @@ as `--skim-dir` on the same events.
 ## To do
 
 Before unblinding:
+
+- [ ] Production v2 (`scripts/production_v2.sh`): top-pT reweighted ttbar and the b-vs-all BDT inputs
+      (`configs/training/baseline_v2.json`); then compare with the baseline (`configs/fitcheck/baseline_v2.json`).
 
 - [ ] Add Z(->nunu)+jets MC (missing in legacy too) and recheck the unresolved SR1 sideband excess;
       retrain/re-optimise if the background changes.

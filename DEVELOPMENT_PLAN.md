@@ -23,6 +23,17 @@ The guiding rule is **validate against legacy at every stage**. The legacy chain
 - Phase 2 ttbar CR (2026-11-06): done. `vvv ttbar-cr` (processors/ttbar_cr.py) and the JMS/JMR fit (corrections/jms_fit.py, scripts/fit_jms_jmr.py). Synced event by event with the legacy convert_ttbar_cr conversion: 100% selection agreement and all branches within 1e-5 on 2 ttbar_semilep files and 1 data_2024 file. The fit reproduces the legacy results JSON bit for bit on the same trees. Still open: the full-statistics CR production and the refit.
 - Training (Phase 4, deferred) has a blocker: the production k-fold models were trained on `dataset_hybrid_leptonic_jec` (before the 2026-11-02 cleaning) with contiguous-block folds. Scores for the `_jec_c` selection therefore need a retraining. The event-number fold scheme can be introduced with that retraining.
 
+## Decisions (2026-11-18)
+
+- Top-pT reweighting of ttbar_had/semilep/2l2nu (vvv.weights): w = sqrt(SF(t) SF(tbar)) (CMS TOP; `--top-pt product`
+  optional), SF of the last-copy generator tops, normalised by the genWeight-weighted mean over all generated events
+  (shape only; the unweighted mean, also stored, differs by 1.4e-4 on 2 files). Uncertainty: up = w^2, down = no
+  reweighting, a separate lnN (`toppt_syst_yields.json`, Python datacard writer only). The ttbar CR (`vvv ttbar-cr`)
+  is not reweighted (the JMS/JMR fit stays as validated).
+- BDT v2 (`configs/training/baseline_v2.json`): b-tag inputs nScoutingPFJetRecluster2_bvsall_loose/medium (cleaned
+  jets) replace the legacy probb counts (medium was always 0); everything else as baseline. Prescales unchanged (same
+  budgets; the legacy trees make_skim_prescales.py reads no longer exist).
+
 ## Decisions (2026-11-03)
 
 - Lumi for SR/limits: 255.8 fb^-1 projection.
