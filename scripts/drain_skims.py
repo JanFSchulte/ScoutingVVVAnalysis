@@ -80,7 +80,7 @@ def first_copies(files):
     return [keep[a:b] for a, b in zip(bounds[:-1], bounds[1:])], np.concatenate(keys)
 
 
-def check(dest):
+def check(dest, prescaled=False):
     ok = True
     for done in sorted(dest.glob("*/_DONE.json")):
         cutflow = json.loads(done.read_text())["cutflow"]
@@ -90,7 +90,8 @@ def check(dest):
             rows = sum(len(m) for m in masks)
             dup = rows - sum(int(m.sum()) for m in masks)
             expected = cutflow.get(f"{cat_dir.name}_skim", cutflow.get(cat_dir.name))
-            good = rows == expected and dup == 0
+            # prescaled skims (training) keep a fraction of the events: no duplicates and no excess is all one can check
+            good = dup == 0 and (rows <= expected if prescaled else rows == expected)
             ok &= good
             print(f"{done.parent.name}/{cat_dir.name}: {rows} rows, cutflow {expected}, {dup} duplicates"
                   f"{'' if good else '  <-- MISMATCH'}")
@@ -158,12 +159,13 @@ def main():
     p.add_argument("--loop", type=int, default=0, help="repeat every N seconds until SRC/STOP exists")
     p.add_argument("--check", action="store_true")
     p.add_argument("--dedup", action="store_true")
+    p.add_argument("--prescaled", action="store_true", help="with --check: prescaled skims (rows <= cutflow)")
     args = p.parse_args()
     if args.dedup:
         dedup(args.dest)
         return
     if args.check:
-        raise SystemExit(0 if check(args.dest) else 1)
+        raise SystemExit(0 if check(args.dest, args.prescaled) else 1)
     while True:
         print(f"{time.strftime('%H:%M:%S')} drained {drain_all(args.src, args.dest)} rows", flush=True)
         if not args.loop or (args.src / "STOP").exists():

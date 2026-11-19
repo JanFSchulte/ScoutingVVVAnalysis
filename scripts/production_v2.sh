@@ -101,10 +101,10 @@ drain_start() {  # SRC DEST NAME: background drain loop of a staging area onto /
   pixi run python scripts/drain_skims.py $1 $2 --loop 1200 > $LOG/drain_$3.log 2>&1 &
   DRAIN=$!; }
 
-drain_finish() {  # SRC DEST PID: stop the loop (it drains once more), then dedup and the row/duplicate check
+drain_finish() {  # SRC DEST PID [CHECK_ARGS]: stop the loop (it drains once more), then dedup and the row/duplicate check
   touch $1/STOP; wait $3
   pixi run python scripts/drain_skims.py $1 $2 --dedup || return 1
-  pixi run python scripts/drain_skims.py $1 $2 --check; }
+  pixi run python scripts/drain_skims.py $1 $2 --check $4; }
 
 skim_missing() {  # DIR SAMPLES...: samples without DIR/<s>/_DONE.json
   local d=$1; shift; for s in "$@"; do [ -f $d/$s/_DONE.json ] || echo $s; done; }
@@ -146,7 +146,7 @@ if want b; then
   for pass in 1 2 3; do largest_first $TRAIN_SAMPLES | xargs -P $NPAR -I{} bash -c 'run_skim {}'; done
   missing=$(skim_missing $S $TRAIN_SAMPLES)
   [ -z "$missing" ] || die "training skims incomplete: $missing (drain loop left running: kill $DRAIN or rerun)"
-  drain_finish $S $D $DRAIN || die "drain --dedup/--check of skims_v2 failed"
+  drain_finish $S $D $DRAIN --prescaled || die "drain --dedup/--check of skims_v2 failed"
   done_step b
 fi
 
