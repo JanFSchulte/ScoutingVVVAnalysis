@@ -104,7 +104,7 @@ drain_start() {  # SRC DEST NAME: background drain loop of a staging area onto /
 drain_finish() {  # SRC DEST PID [CHECK_ARGS]: stop the loop (it drains once more), then dedup and the row/duplicate check
   touch $1/STOP; wait $3
   pixi run python scripts/drain_skims.py $1 $2 --dedup || return 1
-  pixi run python scripts/drain_skims.py $1 $2 --check $4; }
+  pixi run python scripts/drain_skims.py $1 $2 --check ${4:-}; }
 
 skim_missing() {  # DIR SAMPLES...: samples without DIR/<s>/_DONE.json
   local d=$1; shift; for s in "$@"; do [ -f $d/$s/_DONE.json ] || echo $s; done; }
