@@ -28,6 +28,7 @@ def _model_dir(tmp_path, k=2, tree="cat"):
         booster.save_model(str(d / f"{tree}_model.json"))
         (d / "branch.json").write_text(json.dumps({tree: [{"name": f} for f in FEATURES]}))
         (d / "selection.json").write_text(json.dumps({tree: {"clip_ranges": {}, "log_transform": [], "thresholds": {}}}))
+        (d / "test_ranges.json").write_text(json.dumps({"kfold": k, "fold": r, "tree_name": tree}))
     return tmp_path / "models"
 
 

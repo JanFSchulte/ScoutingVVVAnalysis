@@ -28,7 +28,7 @@ sys.path.insert(0, str(REPO / "src"))
 from vvv.background.qcd_massfit import assign_regions, load_sr_boxes, mass_bin  # noqa: E402
 from vvv.background.skims import SkimSetup  # noqa: E402
 from vvv.paths import environment, load_config  # noqa: E402
-from vvv.validation.blinding import assert_blinded  # noqa: E402
+from vvv.validation.blinding import assert_blinded, blind_window  # noqa: E402
 
 CATEGORIES = ("boosted3", "boosted2_resolved", "boosted2_unresolved", "boosted2_leptonic_1lep",
               "boosted2_leptonic_2lep")
@@ -47,6 +47,7 @@ def qcd_est_config(category):
 
 def scan(category, args, cuts):
     csv = args.sr_dir / category / "signal_region.csv"
+    window = blind_window(load_config(args.training_config), category)
     setup = SkimSetup(qcd_est_config(category), args.training_config, category, args.skim_dir, csv, args.out,
                       data_skim_dir=args.data_skim_dir, control_regions=["Top>=0.5"])
     classes = setup.class_names
@@ -81,7 +82,7 @@ def scan(category, args, cuts):
         sr = assign_regions(ev["proba"], boxes, classes)
         for k, c in enumerate(cuts):
             m = base & (p_top >= c)
-            assert_blinded(sr[m], ev["mass"][m])  # outside every SR box: nothing to blind
+            assert_blinded(sr[m], ev["mass"][m], window)  # outside every SR box: nothing to blind
             data[k] += m.sum()
         n_files += 1
     rows = []

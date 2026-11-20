@@ -325,6 +325,8 @@ def ttbar_cr(
     max_files: int = typer.Option(None, help="use only the first N files per sample (testing)"),
     batch_files: int = typer.Option(None, help="process each sample in batches of N files, one pickle per batch; "
                                     "finished batches are skipped on a rerun"),
+    batches: str = typer.Option(None, help="with --batch-files: process only the batches START <= i < STOP "
+                                "(START:STOP; STOP is clipped to the number of batches), e.g. one Slurm array task"),
     redirector: str = typer.Option("auto", help='"auto" (EOS / global), or a prefix such as ' + XCACHE),
     metadata_dir: Path = METADATA_DIR,
     xrootd_timeout: int = 300,
@@ -359,19 +361,99 @@ def ttbar_cr(
                               chunksize=chunksize, maxchunks=maxchunks, skipbadfiles=True,
                               xrootdtimeout=xrootd_timeout)
     output_dir = output_dir or _work_dir() / "ttbar_cr"
+    # Batch lists and the selected batch range of every sample, checked before any processing.
+    work = {}
     for name in samples:
         files = _load_filelist(name, redirector)[:max_files]
-        batches = [files[i:i + batch_files] for i in range(0, len(files), batch_files)] if batch_files else [files]
-        for i, batch in enumerate(batches):
+        file_batches = [files[i:i + batch_files] for i in range(0, len(files), batch_files)] if batch_files else [files]
+        selected = batch_selection(batches, batch_files, len(file_batches))
+        work[name] = (file_batches, selected)
+    for name, (file_batches, selected) in work.items():
+        for i in selected:
             path = output_dir / name / f"b{batch_files}_{i:05d}.pkl" if batch_files else output_dir / f"{name}.pkl"
             if batch_files and path.exists():
                 continue
             # After batching, so the batch boundaries do not move (as in `run`).
-            batch, dropped = _drop_excluded(name, batch)
+            batch, dropped = _drop_excluded(name, file_batches[i])
             out = runner({name: {"files": {f: "Events" for f in batch}}}, proc, treename="Events")
             out["excluded_files"] = dropped
             _dump(out, path)
-            typer.echo(f"{name}{f' batch {i}/{len(batches)}' if batch_files else ''}: {json.dumps(out['cutflow'][name])}")
+            label = f"{name} batch {i}/{len(file_batches)}" if batch_files else name
+            typer.echo(f"{label}: {json.dumps(out['cutflow'][name])}")
+
+
+def batch_selection(batches: str | None, batch_files: int | None, n_batches: int) -> range:
+    """The batch indices to process: all of them without --batches, else parse_batch_range of the spec;
+    --batches needs --batch-files."""
+    if batches is None:
+        return range(n_batches)
+    if not batch_files:
+        raise typer.BadParameter("--batches requires --batch-files")
+    return parse_batch_range(batches, n_batches)
+
+
+def parse_batch_range(spec: str, n_batches: int) -> range:
+    """Batch indices START <= i < STOP of a "START:STOP" spec over n_batches batches; STOP is
+    clipped to n_batches, and START < 0, STOP <= START or START >= n_batches is an error."""
+    parts = spec.split(":")
+    if len(parts) != 2:
+        raise typer.BadParameter(f"--batches {spec!r}: expected START:STOP")
+    try:
+        start, stop = int(parts[0]), int(parts[1])
+    except ValueError:
+        raise typer.BadParameter(f"--batches {spec!r}: START and STOP must be integers") from None
+    if start < 0:
+        raise typer.BadParameter(f"--batches {spec!r}: START must be >= 0")
+    if stop <= start:
+        raise typer.BadParameter(f"--batches {spec!r}: STOP must be greater than START")
+    if start >= n_batches:
+        raise typer.BadParameter(f"--batches {spec!r}: START must be below the number of batches ({n_batches})")
+    return range(start, min(stop, n_batches))
+
+
+@app.command("trigger-efficiency")
+def trigger_efficiency(
+    samples: list[str] = typer.Argument(..., help="sample names (signal MC and/or data_2024)"),
+    output_dir: Path = typer.Option(..., help="per-sample output pickles <output-dir>/<sample>.pkl"),
+    reference: str = typer.Option("DST_PFScouting_ZeroBias", help="reference path of the data (MC uses every event)"),
+    every_nth_file: int = typer.Option(None, help="use every N-th file of each sample"),
+    max_files: int = typer.Option(None, help="use only the first N files per sample (testing)"),
+    workers: int = 8,
+    chunksize: int = 200_000,
+    redirector: str = typer.Option("auto", help='"auto" (EOS / global), or a prefix such as ' + XCACHE),
+    metadata_dir: Path = METADATA_DIR,
+    xrootd_timeout: int = 300,
+):
+    """Trigger efficiencies after the preselection versus the selected-AK8 HT and the leading
+    muon / electron (vvv.processors.trigger_efficiency); scripts/plot_trigger_efficiency.py plots them.
+
+    Every listed file must be read (no skipbadfiles): a class merged from several MC samples weights
+    them by their normalisation, which assumes all files of each sample.
+    """
+    from coffea import processor
+
+    from vvv.config import DEFAULT
+    from vvv.processors.trigger_efficiency import TriggerEfficiencyProcessor
+    from vvv.samples import load_samples
+    from vvv.schema import VVVScoutingSchema
+
+    catalogue = load_samples()
+    meta = {}
+    for name in samples:
+        if catalogue[name].is_mc:
+            path = metadata_dir / f"{name}.json"
+            if not path.exists():
+                raise typer.BadParameter(f"{name}: run `vvv metadata {name}` first")
+            meta[name] = json.loads(path.read_text())
+    proc = TriggerEfficiencyProcessor(DEFAULT, catalogue, meta, reference=reference)
+    runner = processor.Runner(executor=_executor(workers, False), schema=VVVScoutingSchema, chunksize=chunksize,
+                              xrootdtimeout=xrootd_timeout)
+    for name in samples:
+        files, dropped = _drop_excluded(name, _load_filelist(name, redirector)[::every_nth_file or 1][:max_files])
+        out = runner({name: {"files": {f: "Events" for f in files}}}, proc, treename="Events")
+        out.update(files=files, excluded_files=dropped, reference=reference)
+        _dump(out, output_dir / f"{name}.pkl")
+        typer.echo(f"{name}: {json.dumps(out['cutflow'][name])}")
 
 
 def _sha256(path):

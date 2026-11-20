@@ -1,15 +1,20 @@
 import awkward as ak
 import numpy as np
 import pytest
+import typer
 from coffea.nanoevents.methods import candidate
 
+from vvv.cli import batch_selection, parse_batch_range
 from vvv.config import TTBAR_CR
 from vvv.corrections.jms_fit import PassFail, edges, fit_peak, measure, model
 from vvv.processors.ttbar_cr import MU_INT_FIELDS, PROBS, _gen_value, cr_objects, cr_variables, tree_mask
 
 ak.behavior.update(candidate.behavior)
 
-AK4_ID = {"nConstituents": 10, "neHEF": 0.1, "neEmEF": 0.1, "chHadMultiplicity": 5, "muEF": 0.0, "scoutUParT_probb": 0.9}
+# Inputs of the official scouting jet ID (passing), plus the b score.
+AK4_ID = {"chHEF": 0.6, "neHEF": 0.1, "chEmEF": 0.0, "neEmEF": 0.1, "muEF": 0.0, "chHadMultiplicity": 5,
+          "elMultiplicity": 0, "muMultiplicity": 0, "neHadMultiplicity": 3, "phMultiplicity": 2,
+          "hfHadMultiplicity": 0, "hfEMMultiplicity": 0, "scoutUParT_probb": 0.9}
 AK8_EXTRA = {"msoftdrop": 80.0, **{f"scoutGlobalParT_prob_{p}": 0.1 for p in PROBS}}
 MU_EXTRA = {"trackIso": 1.0, "ecalIso": 0.5, "hcalIso": 0.5, "normchi2": 1.0, "trk_dxy": 0.01, "trk_dz": 0.02,
             **{f: 8 for f in MU_INT_FIELDS}}
@@ -42,7 +47,10 @@ def test_cr_collections_and_probe():
     assert ak.num(obj["mu_vtx"]).tolist() == [1, 0]
     assert obj["probe"].pt.tolist() == [[300.0], []]
     assert obj["probe_dphi"].tolist()[0] == pytest.approx([3.0])
+    obj["jet_veto"] = np.array([False, False])
     assert tree_mask(obj).tolist() == [True, False]
+    obj["jet_veto"] = np.array([True, False])  # rejected by the jet veto map
+    assert tree_mask(obj).tolist() == [False, False]
 
 
 def test_cr_variables_slots_and_leptonic_w():
@@ -102,3 +110,20 @@ def test_passfail_histogram_like_legacy():
     assert h.sumw["pass"].sum() == 4.0 and h.sumw["pass"][-1] == 2.0
     assert h.sumw["fail"].sum() == 2.0
     assert h.sumw2["pass"].sum() == 8.0
+
+
+def test_batch_range():
+    assert parse_batch_range("0:3", 10) == range(0, 3)
+    assert parse_batch_range("8:20", 10) == range(8, 10)  # STOP clipped to the number of batches
+    assert parse_batch_range("9:10", 10) == range(9, 10)
+    for spec in ("-1:3", "3:3", "4:2", "10:12", "1", "a:b", "1:2:3"):
+        with pytest.raises(typer.BadParameter):
+            parse_batch_range(spec, 10)
+
+
+def test_batch_selection():
+    assert batch_selection(None, None, 4) == range(4)
+    assert batch_selection(None, 50, 4) == range(4)
+    assert batch_selection("1:3", 50, 4) == range(1, 3)
+    with pytest.raises(typer.BadParameter, match="--batches requires --batch-files"):
+        batch_selection("0:2", None, 4)
