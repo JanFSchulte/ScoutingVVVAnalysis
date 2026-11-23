@@ -11,13 +11,17 @@ handling of identified leptons (objects.identified_leptons) inside jets differs:
 - sub_lep:     lepton subtraction; lepton priority (every identified lepton counts; the AK8 jets keep
                their subtracted remainders)
 - nosub_lep:   no lepton subtraction; lepton priority
+- sub_mix90:   lepton subtraction; mixed priority: tight leptons (WP90 of scripts/lepton_id_tune.py) with
+               pT > 20 GeV always count, the other identified leptons keep the jet priority
+- sub_mix90_pt30: as sub_mix90 with tight leptons above 30 GeV
+- sub_mix80:   as sub_mix90 with the WP80 tight IDs
 
 Per event and variant: the category (or none). Truth: generator prompt leptons (|pdgId| 11/13, last copy,
 isPrompt or isDirectPromptTauDecayProduct, pT > 10 GeV, |eta| < 2.5). For sub_jet, the identified leptons
 removed by the jet-priority cleaning ("lost": subtracted from a jet, not an analysis lepton), whether they
 match a generator prompt lepton (dR < 0.1), and their pT over the stored pT of the AK8 they lie in.
 
-  python scripts/lepton_overlap_study.py --out DIR [--files-per-sample N] [--workers N]
+  python scripts/lepton_overlap_study.py --out DIR --tight-ids tight_ids.json [--files-per-sample N] [--workers N]
 Writes DIR/events.parquet (per-event table) and DIR/report.md.
 """
 
@@ -34,12 +38,32 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "src"))
 
 from vvv.config import DEFAULT  # noqa: E402
-from vvv.objects import CATEGORIES, build_objects, categories, identified_leptons, leptons, min_delta_r  # noqa: E402
+from vvv.objects import (CATEGORIES, _lepton_charge, build_objects, categories, electron_veto_id,  # noqa: E402
+                         kinematic_mask, leptons, min_delta_r, muon_veto_id, sort_by_pt)
 from vvv.selection import (EventSelection, category_index, category_triggers, corrected_collections,  # noqa: E402
                            input_collections, preselection)
 from vvv.weights import SampleWeights, TOP_PT_SAMPLES  # noqa: E402
 
-VARIANTS = ("nosub_jet", "sub_jet", "sub_jet_st", "sub_lep", "nosub_lep")
+VARIANTS = ("nosub_jet", "sub_jet", "sub_jet_st", "sub_lep", "nosub_lep", "sub_mix90", "sub_mix90_pt30", "sub_mix80")
+MIXED = {"sub_mix90": ("0.90", 20.0), "sub_mix90_pt30": ("0.90", 30.0), "sub_mix80": ("0.80", 20.0)}
+BARREL = 1.479
+# the variables of scripts/lepton_id_tune.py on awkward records (every cut: value <= cut)
+ELE_VARS = {
+    "sigmaIetaIeta": lambda e: e.sigmaIetaIeta, "abs_dEtaIn": lambda e: abs(e.dEtaIn),
+    "abs_dPhiIn": lambda e: abs(e.dPhiIn), "hOverE": lambda e: e.hOverE, "abs_ooEMOop": lambda e: abs(e.ooEMOop),
+    "missingHits": lambda e: e.missingHits, "trackIso_rel": lambda e: e.trackIso / e.pt,
+    "ecalIso_rel": lambda e: e.ecalIso / e.pt, "hcalIso_rel": lambda e: e.hcalIso / e.pt,
+    "abs_d0": lambda e: abs(e.bestTrack_d0), "abs_dz": lambda e: abs(e.bestTrack_dz),
+    "trk_chi2ndf": lambda e: e.bestTrack_chi2overndf,
+}
+MU_VARS = {
+    "trackIso_rel": lambda m: m.trackIso / m.pt, "ecalIso_rel": lambda m: m.ecalIso / m.pt,
+    "hcalIso_rel": lambda m: m.hcalIso / m.pt, "abs_dxy": lambda m: abs(m.trk_dxy),
+    "sip_dxy": lambda m: abs(m.trk_dxy / m.trk_dxyError), "abs_dz": lambda m: abs(m.trk_dz),
+    "normchi2": lambda m: m.normchi2, "neg_nValidPixelHits": lambda m: -m.nValidPixelHits,
+    "neg_nTrackerLayers": lambda m: -m.nTrackerLayersWithMeasurement,
+    "neg_nMatchedStations": lambda m: -m.nRecoMuonMatchedStations,
+}
 GROUPS = {
     "VVV": ["www", "wwz", "wzz", "zzz"],
     "ttbar": ["ttbar_semilep", "ttbar_2l2nu", "ttbar_had"],
@@ -58,6 +82,41 @@ def gen_prompt_leptons(genpart):
     last = ((flags >> LAST_COPY_BIT) & 1) == 1
     pdg = abs(genpart.pdgId)
     return genpart[((pdg == 11) | (pdg == 13)) & prompt & last]
+
+
+def _passes(objs, variables, cuts):
+    keep = ak.ones_like(objs.pt, dtype=bool)
+    for name, cut in cuts.items():
+        v = variables[name](objs)
+        keep = keep & ~((abs(v) < np.inf) & (v > cut))
+    return keep
+
+
+def tight_flags(electrons, muons, tight_ids, wp):
+    barrel = abs(electrons.eta) < BARREL
+    ele = ak.where(barrel, _passes(electrons, ELE_VARS, tight_ids["electron"]["barrel"]["working_points"][wp]),
+                   _passes(electrons, ELE_VARS, tight_ids["electron"]["endcap"]["working_points"][wp]))
+    return ele, _passes(muons, MU_VARS, tight_ids["muon"]["all"]["working_points"][wp])
+
+
+def tagged_leptons(electrons, muons, cfg, tight_ids):
+    """objects.identified_leptons (same leptons, same order) with the fields tight<WP> of the tight IDs."""
+    ele = electrons[kinematic_mask(electrons, cfg.ele_min_pt, cfg.ele_max_abs_eta)]
+    mu = muons[kinematic_mask(muons, cfg.mu_min_pt, cfg.mu_max_abs_eta)]
+    ele = ele[electron_veto_id(ele, cfg)]
+    mu = mu[muon_veto_id(mu, cfg)]
+    wps = sorted({wp for wp, _ in MIXED.values()})
+    flags = {wp: tight_flags(ele, mu, tight_ids, wp) for wp in wps}
+
+    def record(objs, is_electron, which):
+        fields = {"pt": objs.pt, "eta": objs.eta, "phi": objs.phi, "mass": ak.zeros_like(objs.pt),
+                  "charge": _lepton_charge(objs.charge, is_electron, cfg),
+                  "is_electron": ak.full_like(objs.pt, is_electron, dtype=bool),
+                  "ecalIso": objs.ecalIso, "hcalIso": objs.hcalIso}
+        fields.update({f"tight{wp}": flags[wp][which] for wp in wps})
+        return ak.zip(fields, with_name="PtEtaPhiMCandidate", behavior=objs.behavior)
+
+    return sort_by_pt(ak.concatenate([record(ele, True, 0), record(mu, False, 1)], axis=1))
 
 
 def with_axes(jets, eta, phi):
@@ -79,8 +138,8 @@ def subtracted_from_ak8(ident, ak8, radius):
 
 
 class OverlapProcessor(processor.ProcessorABC):
-    def __init__(self, samples, metadata, file_scale):
-        self.samples, self.metadata, self.file_scale = samples, metadata, file_scale
+    def __init__(self, samples, metadata, file_scale, tight_ids):
+        self.samples, self.metadata, self.file_scale, self.tight_ids = samples, metadata, file_scale, tight_ids
         self._sel = None
 
     def process(self, events):
@@ -97,7 +156,7 @@ class OverlapProcessor(processor.ProcessorABC):
         w = SampleWeights(sample, self.metadata[dataset], top_pt=top_pt).nominal(events) * LUMI * self.file_scale[dataset]
         triggered = category_triggers(events, cfg)
         ak4, ak8, electrons, muons = input_collections(events, cfg)
-        ident = identified_leptons(electrons, muons, cfg.objects)
+        ident = tagged_leptons(electrons, muons, cfg.objects, self.tight_ids)
         ak8 = ak.with_field(ak.with_field(ak8, ak8.eta, "eta_st"), ak8.phi, "phi_st")
         out = {"dataset": np.full(len(events), dataset, dtype=object), "weight": w}
 
@@ -113,7 +172,7 @@ class OverlapProcessor(processor.ProcessorABC):
             ak4_c, ak8_c, _ = corrected_collections(sel.corrector, state, ak4, ak8, "nominal")
             obj = build_objects(ak4_c, ak8_c, ident, cfg.objects)
             kept = ~sel.jet_veto(ak4_c)
-            prios = ("jet", "jet_st", "lep") if sub == "sub" else ("jet", "lep")
+            prios = ("jet", "jet_st", "lep", *MIXED) if sub == "sub" else ("jet", "lep")
             for prio in prios:
                 o = dict(obj)
                 if prio == "jet_st":
@@ -121,8 +180,14 @@ class OverlapProcessor(processor.ProcessorABC):
                         o[key] = leptons(ident, with_axes(obj[jets], obj[jets].eta_st, obj[jets].phi_st), cfg.objects)
                 elif prio == "lep":
                     o["lep_veto"] = o["lep_veto_c2"] = o["lep_veto_c3"] = ident
+                elif prio in MIXED:
+                    wp, min_pt = MIXED[prio]
+                    first = ident[f"tight{wp}"] & (ident.pt > min_pt)
+                    for key, jets in (("lep_veto", "ak8"), ("lep_veto_c2", "ak8_sel2"), ("lep_veto_c3", "ak8_sel3")):
+                        rest = leptons(ident[~first], obj[jets], cfg.objects)
+                        o[key] = sort_by_pt(ak.concatenate([ident[first], rest], axis=1))
                 cats = categories(o, cfg.objects)
-                name = f"{sub}_{prio}" if prio != "jet_st" else "sub_jet_st"
+                name = prio if prio in MIXED else (f"{sub}_{prio}" if prio != "jet_st" else "sub_jet_st")
                 out[f"cat_{name}"] = category_index({c: ak.to_numpy(m) & kept & triggered[c]
                                                      for c, m in cats.items()}).astype(np.int8)
                 out[f"n_lep2_{name}"] = ak.to_numpy(ak.num(o["lep_veto_c2"]))
@@ -173,7 +238,7 @@ def run(args):
         use = files[::step][: args.files_per_sample]
         fileset[s] = {"files": {f: "Events" for f in use}}
         scale[s] = n_all / len(use)  # weights for the whole sample (approximately)
-    proc = OverlapProcessor(samples, metadata, scale)
+    proc = OverlapProcessor(samples, metadata, scale, json.loads(args.tight_ids.read_text()))
     runner = processor.Runner(executor=processor.FuturesExecutor(workers=args.workers, merging=False, compression=None),
                               schema=VVVScoutingSchema, chunksize=args.chunksize, skipbadfiles=True, xrootdtimeout=300)
     # FuturesExecutor merges dict outputs with +, which concatenates the per-chunk lists
@@ -272,7 +337,7 @@ def report(df, out):
     lines += ["## 4. Where the events go (VVV and ttbar, weighted fractions of the row)", ""]
     for g in ("VVV", "ttbar"):
         sub = df[df.group == g]
-        for a, b in (("nosub_jet", "sub_jet"), ("sub_jet", "sub_lep")):
+        for a, b in (("nosub_jet", "sub_jet"), ("sub_jet", "sub_lep"), ("sub_jet", "sub_mix90")):
             ia, ib, w = sub[f"cat_{a}"].to_numpy(), sub[f"cat_{b}"].to_numpy(), sub["weight"].to_numpy()
             lines += [f"### {g}: {a} (rows) -> {b} (columns)", "",
                       "| | " + " | ".join(COLS) + " | none |", "|---" * (len(COLS) + 2) + "|"]
@@ -284,6 +349,24 @@ def report(df, out):
             cells = [w[(ia == -1) & (ib == j)].sum() / tot for j in range(len(CATEGORIES))]
             lines.append("| none | " + " | ".join(fmt(c, 2) for c in cells) + " | |")
             lines.append("")
+    lines += ["## 5. Category-level S/sqrt(B) (crude)", "",
+              "VVV against the sum of the other groups, per category before any BDT or SR, and the categories "
+              "combined in quadrature. Only a rough guide: the background is a subset of the samples, QCD fake "
+              "leptons come from MC, and the BDT changes the picture. Relative to nosub_jet.", "",
+              "| variant | " + " | ".join(COLS) + " | leptonic (1lep+2lep) | all |", "|---" * (len(COLS) + 3) + "|"]
+    sig, bkg = df[df.group == "VVV"], df[df.group != "VVV"]
+
+    def zs(v):
+        s_, b_ = yields(sig, v), yields(bkg, v)
+        z = np.where(b_ > 0, s_ / np.sqrt(np.maximum(b_, 1e-9)), 0.0)
+        return z, np.hypot(z[3], z[4]), np.sqrt((z ** 2).sum())
+
+    z0 = zs("nosub_jet")
+    for v in VARIANTS:
+        z = zs(v)
+        lines.append(f"| {v} | " + " | ".join(fmt(a / b if b else np.nan) for a, b in zip(z[0], z0[0]))
+                     + f" | {fmt(z[1] / z0[1])} | {fmt(z[2] / z0[2])} |")
+    lines.append("")
     (out / "report.md").write_text("\n".join(lines) + "\n")
     return "\n".join(lines)
 
@@ -291,6 +374,7 @@ def report(df, out):
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--tight-ids", type=Path, help="tight_ids.json of scripts/lepton_id_tune.py")
     p.add_argument("--files-per-sample", type=int, default=4)
     p.add_argument("--workers", type=int, default=16)
     p.add_argument("--chunksize", type=int, default=100_000)
