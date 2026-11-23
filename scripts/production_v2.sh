@@ -280,7 +280,9 @@ if want h; then
     pixi run vvv run $s $ARGS --gateway --output $out > ${out%.pkl}.log 2>&1 || log "FAILED $s"
     log "end $s"; grep -iE "skipping bad file" ${out%.pkl}.log | head -2; }
   export -f run_hist log gateway_wait; export H HD ARGS
-  for pass in 1 2 3; do largest_first $TRAIN_SAMPLES data_2024 | xargs -P $NPAR -I{} bash -c 'run_hist {}'; done
+  # data_2024 only once its skim is complete (step e): without it, the data parts below are deferred
+  DATA=; [ -f $LOG/e.done ] && DATA=data_2024 || log "WARNING: step e not done: data histograms and data mass-fit inputs deferred"
+  for pass in 1 2 3; do largest_first $TRAIN_SAMPLES $DATA | xargs -P $NPAR -I{} bash -c 'run_hist {}'; done
   missing=$(for s in $TRAIN_SAMPLES; do [ -f $H/$s.pkl ] || echo $s; done)
   [ -z "$missing" ] || die "histogram pass incomplete: $missing (downstream not run)"
   [ -f $HD/data_2024.pkl ] || log "WARNING: no data_2024 histograms (not needed below: data comes from skims_data_v2)"
@@ -295,7 +297,7 @@ if want h; then
         --training-config $TCFG --category $c --signal-region-csv $SR/$c/signal_region.csv \
         --output-dir $Q/baseline_v2_hists/$c --plots > $LOG/h_qcd_$c.log 2>&1 || die "estimate_qcd $c failed"
     # with the blinded data (MC at the data luminosity, the estimate_qcd default with data)
-    [ -f $Q/baseline_v2_hists_data/$c/qcd_abcd_yields.root ] || pixi run python scripts/estimate_qcd.py $QE --hists $H \
+    [ -z "$DATA" ] || [ -f $Q/baseline_v2_hists_data/$c/qcd_abcd_yields.root ] || pixi run python scripts/estimate_qcd.py $QE --hists $H \
         --data-skim-dir $DEP/skims_data_v2 --training-config $TCFG --category $c \
         --signal-region-csv $SR/$c/signal_region.csv --output-dir $Q/baseline_v2_hists_data/$c --plots \
         > $LOG/h_qcd_data_$c.log 2>&1 || die "estimate_qcd --data-skim-dir $c failed"
