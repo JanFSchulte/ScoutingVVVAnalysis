@@ -161,6 +161,39 @@ def muon_veto_id(mu, cfg: ObjectConfig):
     )
 
 
+TIGHT_VARIABLES = {
+    "abs_dEtaIn": lambda o: abs(o.dEtaIn),
+    "abs_dPhiIn": lambda o: abs(o.dPhiIn),
+    "abs_ooEMOop": lambda o: abs(o.ooEMOop),
+    "hOverE": lambda o: o.hOverE,
+    "missingHits": lambda o: o.missingHits,
+    "sigmaIetaIeta": lambda o: o.sigmaIetaIeta,
+    "trackIso_rel": lambda o: o.trackIso / o.pt,
+    "ecalIso_rel": lambda o: o.ecalIso / o.pt,
+    "hcalIso_rel": lambda o: o.hcalIso / o.pt,
+    "abs_dxy": lambda o: abs(o.trk_dxy),
+}
+
+
+def _pass_cuts(objs, cuts):
+    """Every (variable, maximum) cut; a non-finite value passes (as in scripts/lepton_id_tune.py)."""
+    keep = ak.ones_like(objs.pt, dtype=bool)
+    for name, cut in cuts:
+        v = TIGHT_VARIABLES[name](objs)
+        keep = keep & ~((abs(v) < np.inf) & (v > cut))
+    return keep
+
+
+def electron_tight_id(ele, cfg: ObjectConfig):
+    """Tight electron ID on top of the veto ID (barrel |eta| < 1.479 and endcap cuts)."""
+    return ak.where(abs(ele.eta) < 1.479, _pass_cuts(ele, cfg.ele_tight_barrel), _pass_cuts(ele, cfg.ele_tight_endcap))
+
+
+def muon_tight_id(mu, cfg: ObjectConfig):
+    """Tight muon ID on top of the veto ID."""
+    return _pass_cuts(mu, cfg.mu_tight)
+
+
 def _lepton_charge(charge, is_electron, cfg: ObjectConfig):
     """Charge as legacy pairs it (see ObjectConfig.legacy_electron_charge)."""
     charge = ak.values_astype(charge, np.int64)
@@ -179,7 +212,8 @@ def _opposite_sign(q1, q2, cfg: ObjectConfig):
 
 
 def identified_leptons(electrons, muons, cfg: ObjectConfig):
-    """Veto-ID and isolated leptons (pT-sorted, massless), before any cleaning against jets.
+    """Veto-ID and isolated leptons (pT-sorted, massless), before any cleaning against jets; the field
+    tight marks those passing the tight ID too (electron_tight_id, muon_tight_id).
 
     These are the prompt leptons subtracted from the jets (corrections.jets.subtract_leptons)
     and, after cleaning against the V-candidate AK8 jets (leptons), the analysis leptons.
@@ -190,6 +224,7 @@ def identified_leptons(electrons, muons, cfg: ObjectConfig):
     mu = mu[muon_veto_id(mu, cfg)]
 
     def record(objs, is_electron):
+        tight = electron_tight_id(objs, cfg) if is_electron else muon_tight_id(objs, cfg)
         return ak.zip(
             {
                 "pt": objs.pt,
@@ -200,6 +235,7 @@ def identified_leptons(electrons, muons, cfg: ObjectConfig):
                 "is_electron": ak.full_like(objs.pt, is_electron, dtype=bool),
                 "ecalIso": objs.ecalIso,
                 "hcalIso": objs.hcalIso,
+                "tight": tight,
             },
             with_name="PtEtaPhiMCandidate",
             behavior=objs.behavior,
@@ -210,9 +246,17 @@ def identified_leptons(electrons, muons, cfg: ObjectConfig):
 
 
 def leptons(identified, clean_against, cfg: ObjectConfig):
-    """The identified leptons with deltaR > clean_dr to every jet of clean_against (jet priority:
-    a lepton inside a V-candidate AK8 jet is not an analysis lepton)."""
-    return identified[min_delta_r(identified, clean_against) > cfg.clean_dr]
+    """The analysis leptons. Jet priority (lepton_priority "jet"): the identified leptons with deltaR >
+    clean_dr to every jet of clean_against (a lepton inside a V-candidate AK8 jet is not an analysis lepton).
+    "mixed": the tight leptons above tight_min_pt always, the others with the jet priority."""
+    if cfg.lepton_priority == "jet":
+        return identified[min_delta_r(identified, clean_against) > cfg.clean_dr]
+    if cfg.lepton_priority != "mixed":
+        raise ValueError(f"lepton_priority must be 'jet' or 'mixed', got {cfg.lepton_priority!r}")
+    first = identified.tight & (identified.pt > cfg.tight_min_pt)
+    rest = identified[~first]
+    rest = rest[min_delta_r(rest, clean_against) > cfg.clean_dr]
+    return sort_by_pt(ak.concatenate([identified[first], rest], axis=1))
 
 
 def best_sfos_pair(leps, cfg: ObjectConfig):

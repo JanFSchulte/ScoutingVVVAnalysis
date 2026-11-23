@@ -95,6 +95,20 @@ class ObjectConfig:
     mu_min_pt: float = 10.0
     mu_max_abs_eta: float = 2.4
     mu_max_rel_iso: float = 0.15
+    # Analysis-lepton priority against the V-candidate AK8 jets: "jet" (a lepton within clean_dr of them is
+    # not an analysis lepton) or "mixed" (tight leptons above tight_min_pt always count, the other identified
+    # leptons keep the jet priority; scripts/lepton_overlap_study.py).
+    lepton_priority: str = "jet"
+    tight_min_pt: float = 20.0
+    # Tight IDs on top of the veto IDs, (variable, maximum) pairs (objects.TIGHT_VARIABLES): WP90 of
+    # scripts/lepton_id_tune.py (2026-11-23; 90% of the prompt leptons of the veto ID, MC).
+    ele_tight_barrel: tuple = (("abs_dEtaIn", 0.0035324), ("abs_dPhiIn", 0.017426), ("abs_ooEMOop", 0.01104),
+                               ("hOverE", 0.04715), ("missingHits", 1.0), ("sigmaIetaIeta", 0.010498),
+                               ("trackIso_rel", 0.054189))
+    ele_tight_endcap: tuple = (("abs_dEtaIn", 0.0052147), ("abs_dPhiIn", 0.037567), ("abs_ooEMOop", 0.019241),
+                               ("hOverE", 0.06604), ("missingHits", 1.0), ("sigmaIetaIeta", 0.028107),
+                               ("trackIso_rel", 0.030865))
+    mu_tight: tuple = (("abs_dxy", 0.038483), ("ecalIso_rel", 0.18471), ("trackIso_rel", 0.0082713))
     # ISR-vs-W score of an AK8 jet (selection.json, all categories).
     isr_mass_coef: float = -0.0097
     isr_tag_coef: float = 2.5884

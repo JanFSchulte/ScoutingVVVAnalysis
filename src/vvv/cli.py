@@ -161,6 +161,9 @@ def run(
     skim_dir: Path = typer.Option(None, help="write Parquet skims here (e.g. /work/users/$USER/vvv/skims)"),
     skim_prescale: Path = typer.Option(None, help="JSON {sample: {category: P}} from scripts/make_skim_prescales.py"),
     skim_theory: bool = typer.Option(False, help="also write the theory-weight columns to the skims"),
+    lepton_priority_variant: list[str] = typer.Option([], help="also skim the nominal jets with this lepton priority "
+                                                      "(e.g. mixed) as the configuration nominal_lep<priority>"),
+    skim_category: list[str] = typer.Option([], help="skim only these categories (repeatable; default all)"),
     skim_variations: bool = typer.Option(False, help="also write skims of the eight jet variations (MC)"),
     skim_cut: Path = typer.Option(None, help="training config (configs/training/*.json): skim only events passing "
                                   "its category thresholds bar the msoftdrop_1 window, with msoftdrop_1 in the "
@@ -218,7 +221,8 @@ def run(
                              skim_theory=skim_theory,
                              skim_cut={c: v["thresholds"] for c, v in json.loads(skim_cut.read_text())["categories"].items()}
                              if skim_cut else None, jet_variations=jet_variations, smooth_factors=smooth_factor,
-                             top_pt=top_pt)
+                             top_pt=top_pt, lepton_priorities=lepton_priority_variant,
+                             skim_categories=skim_category or None)
     # Provenance in every output pickle: the luminosity and the signal regions of the histograms.
     provenance = {"lumi_fb": lumi, "signal_regions": {cat: {"csv": str(p), "sha256": _sha256(p)} for cat, p in
                                                       (item.split("=", 1) for item in signal_regions)},

@@ -1,5 +1,7 @@
 """From NanoEvents to corrected objects and category masks, per jet configuration."""
 
+from dataclasses import replace
+
 import awkward as ak
 import correctionlib
 import numpy as np
@@ -104,9 +106,11 @@ class EventSelection:
         self.corrector = JetCorrector(cfg.jets, cfg.rho)
         self.jet_veto = JetVetoMap(cfg)
 
-    def __call__(self, events, is_mc, configurations=("nominal",), apply_triggers=True):
+    def __call__(self, events, is_mc, configurations=("nominal",), apply_triggers=True, lepton_priorities=()):
         """apply_triggers=False gives the categories without their trigger requirement (the
-        denominators of trigger efficiencies); the jet veto map applies in both cases."""
+        denominators of trigger efficiencies); the jet veto map applies in both cases.
+        lepton_priorities: further ObjectConfig.lepton_priority values, each giving the extra configuration
+        "nominal_lep<priority>" (nominal jets, analysis leptons with that priority)."""
         triggered = category_triggers(events, self.cfg) if apply_triggers else None
         ak4, ak8, electrons, muons = input_collections(events, self.cfg)
         identified = identified_leptons(electrons, muons, self.cfg.objects)
@@ -129,6 +133,15 @@ class EventSelection:
             cats = categories(obj, self.cfg.objects)
             obj["categories"] = {c: m & kept & (triggered[c] if apply_triggers else True) for c, m in cats.items()}
             out[name] = obj
+            if name == "nominal":
+                for priority in lepton_priorities:
+                    ocfg = replace(self.cfg.objects, lepton_priority=priority)
+                    alt = build_objects(ak4_c, ak8_c, identified, ocfg)
+                    alt.update({k: obj[k] for k in ("met_pt", "met_phi", "jet_veto")})
+                    cats = categories(alt, ocfg)
+                    alt["categories"] = {c: m & kept & (triggered[c] if apply_triggers else True)
+                                         for c, m in cats.items()}
+                    out[f"nominal_lep{priority}"] = alt
         return out, {"rho": state.rho, "rho_ok": state.rho_ok, "n_rho_consensus": state.n_rho_consensus,
                      "ak4_jer_matched": state.ak4_jer_matched}
 
