@@ -250,6 +250,22 @@ class RhoRecovery:
 # --- prompt-lepton subtraction ---------------------------------------------
 
 
+def _add_p4(pt, eta, phi, mass, lepton_p4):
+    """(pt, eta, phi, mass) plus lepton four-momenta (n, 4: px, py, pz, E) where those are non-zero."""
+    has = lepton_p4[:, 3] > 0
+    if not has.any():
+        return pt, eta, phi, mass
+    px, py, pz, e = _cartesian(pt, eta, phi, mass)
+    px, py, pz, e = px + lepton_p4[:, 0], py + lepton_p4[:, 1], pz + lepton_p4[:, 2], e + lepton_p4[:, 3]
+    new_pt = np.hypot(px, py)
+    ok = has & (new_pt > 0)
+    new_eta = np.where(ok, np.arcsinh(pz / np.where(ok, new_pt, 1.0)), eta)
+    new_phi = np.where(ok, np.arctan2(py, px), phi)
+    new_mass = np.sqrt(np.maximum(e * e - (px * px + py * py + pz * pz), 0.0))
+    return (np.where(has, new_pt, pt), np.where(has, new_eta, eta), np.where(has, new_phi, phi),
+            np.where(has, new_mass, mass))
+
+
 def _cartesian(pt, eta, phi, mass):
     px, py, pz = pt * np.cos(phi), pt * np.sin(phi), pt * np.sinh(eta)
     return px, py, pz, np.sqrt(px * px + py * py + pz * pz + mass * mass)
@@ -267,6 +283,7 @@ class SubtractedJets:
     stored_energy: np.ndarray  # of the raw jet before the subtraction
     subtracted: np.ndarray  # a lepton was subtracted
     muon_energy: np.ndarray  # energy of the subtracted muons
+    lepton_p4: np.ndarray  # (n_jets, 4): px, py, pz, E of the subtracted leptons (0 if none)
 
 
 def subtract_leptons(jet_pt, jet_eta, jet_phi, jet_mass, jet_counts, has_muon, leptons, radius, max_abs_eta):
@@ -290,6 +307,7 @@ def subtract_leptons(jet_pt, jet_eta, jet_phi, jet_mass, jet_counts, has_muon, l
     stored_energy = energy.copy()
     muon_energy = np.zeros(len(jet_pt))
     subtracted = np.zeros(len(jet_pt), dtype=bool)
+    lepton_p4 = np.zeros((len(jet_pt), 4))
     lep_counts = ak.to_numpy(ak.num(leptons))
     if len(jet_pt) and lep_counts.sum():
         lep_event = np.repeat(np.arange(len(lep_counts)), lep_counts)
@@ -310,8 +328,9 @@ def subtract_leptons(jet_pt, jet_eta, jet_phi, jet_mass, jet_counts, has_muon, l
             first = np.unique(cand_lep[order], return_index=True)[1]
             lep_i, jet_i = cand_lep[order][first], cand_jet[order][first]
             lx, ly, lz, le = _cartesian(l_pt[lep_i], l_eta[lep_i], l_phi[lep_i], 0.0)
-            for component, lepton_part in ((px, lx), (py, ly), (pz, lz), (energy, le)):
+            for k, (component, lepton_part) in enumerate(((px, lx), (py, ly), (pz, lz), (energy, le))):
                 np.subtract.at(component, jet_i, lepton_part)
+                np.add.at(lepton_p4[:, k], jet_i, lepton_part)
             is_muon = ~l_electron[lep_i]
             np.add.at(muon_energy, jet_i[is_muon], le[is_muon])
             subtracted[jet_i] = True
@@ -331,6 +350,7 @@ def subtract_leptons(jet_pt, jet_eta, jet_phi, jet_mass, jet_counts, has_muon, l
         stored_energy=stored_energy,
         subtracted=subtracted,
         muon_energy=muon_energy,
+        lepton_p4=lepton_p4,
     )
 
 
@@ -377,6 +397,7 @@ class CorrectedJets:
     ak4_type1: np.ndarray
     ak4_jer: np.ndarray  # (n_jets, 3): nom, up, down
     ak4_jer_matched: np.ndarray  # scaled with a matched generator jet
+    ak4_lepton_p4: np.ndarray  # (n_jets, 4) subtracted leptons, for the add-back
     ak8_raw_pt: np.ndarray
     ak8_raw_mass: np.ndarray
     ak8_eta: np.ndarray
@@ -386,6 +407,7 @@ class CorrectedJets:
     ak8_msd_factor: np.ndarray
     ak8_jer: np.ndarray
     ak8_jmr_random: np.ndarray
+    ak8_lepton_p4: np.ndarray
     raw_met_px: np.ndarray
     raw_met_py: np.ndarray
     rho: np.ndarray
@@ -543,6 +565,7 @@ class JetCorrector:
             ak4_type1=type1,
             ak4_jer=jer4,
             ak4_jer_matched=matched4,
+            ak4_lepton_p4=sub4.lepton_p4,
             ak8_raw_pt=sub8.pt,
             ak8_raw_mass=sub8.mass,
             ak8_eta=sub8.eta,
@@ -552,6 +575,7 @@ class JetCorrector:
             ak8_msd_factor=np.where(good8, jec8 / l1_8, 1.0),
             ak8_jer=jer8,
             ak8_jmr_random=jmr_random,
+            ak8_lepton_p4=sub8.lepton_p4,
             raw_met_px=met_pt * np.cos(met_phi),
             raw_met_py=met_pt * np.sin(met_phi),
             rho=rho,
@@ -582,13 +606,17 @@ class JetCorrector:
             raise ValueError(f"unknown jet configuration {name!r}")
         return jer_index, jes, jms, jmr
 
-    def apply(self, state: CorrectedJets, name="nominal"):
+    def apply(self, state: CorrectedJets, name="nominal", add_back=None):
         """Corrected jet kinematics and MET of one configuration.
 
         Returns a dict of jagged float32 arrays (ak4_pt, ak4_mass, ak4_eta, ak4_phi, ak8_pt,
         ak8_mass, ak8_eta, ak8_phi, ak8_msoftdrop; the axes of lepton-subtracted jets move) and flat
-        met_pt, met_phi.
+        met_pt, met_phi. add_back (default cfg.lepton_add_back): the subtracted leptons added back,
+        unscaled, to the corrected remainder (a remainder removed as unphysical leaves the leptons);
+        the MET Type-1 correction stays that of the remainder.
         """
+        if add_back is None:
+            add_back = self.cfg.lepton_add_back
         jer_index, jes, jms, jmr = self.configuration(name)
         if state.is_mc:
             var4 = state.ak4_jer[:, jer_index] * jes
@@ -615,15 +643,21 @@ class JetCorrector:
         def jag(values, counts):
             return ak.unflatten(values.astype(np.float32), counts)
 
+        k4 = (state.ak4_raw_pt * factor4, state.ak4_eta, state.ak4_phi, state.ak4_raw_mass * factor4)
+        k8 = (state.ak8_raw_pt * state.ak8_jec * var8, state.ak8_eta, state.ak8_phi,
+              state.ak8_raw_mass * state.ak8_jec * var8)
+        if add_back:
+            k4 = _add_p4(*k4, state.ak4_lepton_p4)
+            k8 = _add_p4(*k8, state.ak8_lepton_p4)
         return {
-            "ak4_pt": jag(state.ak4_raw_pt * factor4, state.ak4_counts),
-            "ak4_mass": jag(state.ak4_raw_mass * factor4, state.ak4_counts),
-            "ak4_eta": jag(state.ak4_eta, state.ak4_counts),
-            "ak4_phi": jag(state.ak4_phi, state.ak4_counts),
-            "ak8_pt": jag(state.ak8_raw_pt * state.ak8_jec * var8, state.ak8_counts),
-            "ak8_mass": jag(state.ak8_raw_mass * state.ak8_jec * var8, state.ak8_counts),
-            "ak8_eta": jag(state.ak8_eta, state.ak8_counts),
-            "ak8_phi": jag(state.ak8_phi, state.ak8_counts),
+            "ak4_pt": jag(k4[0], state.ak4_counts),
+            "ak4_mass": jag(k4[3], state.ak4_counts),
+            "ak4_eta": jag(k4[1], state.ak4_counts),
+            "ak4_phi": jag(k4[2], state.ak4_counts),
+            "ak8_pt": jag(k8[0], state.ak8_counts),
+            "ak8_mass": jag(k8[3], state.ak8_counts),
+            "ak8_eta": jag(k8[1], state.ak8_counts),
+            "ak8_phi": jag(k8[2], state.ak8_counts),
             "ak8_msoftdrop": jag(state.ak8_raw_msd * msd_scale, state.ak8_counts),
             "met_pt": np.hypot(met_px, met_py).astype(np.float32),
             "met_phi": np.arctan2(met_py, met_px).astype(np.float32),

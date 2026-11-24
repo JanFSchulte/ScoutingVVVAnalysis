@@ -15,6 +15,14 @@ handling of identified leptons (objects.identified_leptons) inside jets differs:
                pT > 20 GeV always count, the other identified leptons keep the jet priority
 - sub_mix90_pt30: as sub_mix90 with tight leptons above 30 GeV
 - sub_mix80:   as sub_mix90 with the WP80 tight IDs
+- sub_mix90_e: as sub_mix90 with the priority for tight electrons only (muons keep the jet priority)
+- sub_veto90e: jet priority, but only WP90 tight electrons count (looser electrons are neither analysis
+               leptons nor vetoes); muons as in sub_jet
+- ab_veto:     every identified lepton subtracted before JEC/JER and added back after (JERC FAQ); jet priority
+- ab_tightE:   as ab_veto, subtracting WP90 tight electrons and every identified muon
+- ab_tight:    as ab_veto, subtracting WP90 tight electrons and muons
+For the add-back modes, the subtracted AK4 jets and how many of them the hybrid JER matches to a generator
+jet, against the same jets without the subtraction.
 
 Per event and variant: the category (or none). Truth: generator prompt leptons (|pdgId| 11/13, last copy,
 isPrompt or isDirectPromptTauDecayProduct, pT > 10 GeV, |eta| < 2.5). For sub_jet, the identified leptons
@@ -44,8 +52,11 @@ from vvv.selection import (EventSelection, category_index, category_triggers, co
                            input_collections, preselection)
 from vvv.weights import SampleWeights, TOP_PT_SAMPLES  # noqa: E402
 
-VARIANTS = ("nosub_jet", "sub_jet", "sub_jet_st", "sub_lep", "nosub_lep", "sub_mix90", "sub_mix90_pt30", "sub_mix80")
-MIXED = {"sub_mix90": ("0.90", 20.0), "sub_mix90_pt30": ("0.90", 30.0), "sub_mix80": ("0.80", 20.0)}
+VARIANTS = ("nosub_jet", "sub_jet", "sub_jet_st", "sub_lep", "nosub_lep", "sub_mix90", "sub_mix90_pt30", "sub_mix80",
+            "sub_mix90_e", "sub_veto90e", "ab_veto", "ab_tightE", "ab_tight")
+# name: (tight WP, minimum pT, flavours with the priority: "e", "mu" or "both")
+MIXED = {"sub_mix90": ("0.90", 20.0, "both"), "sub_mix90_pt30": ("0.90", 30.0, "both"), "sub_mix80": ("0.80", 20.0, "both"),
+         "sub_mix90_e": ("0.90", 20.0, "e")}
 BARREL = 1.479
 # the variables of scripts/lepton_id_tune.py on awkward records (every cut: value <= cut)
 ELE_VARS = {
@@ -105,7 +116,7 @@ def tagged_leptons(electrons, muons, cfg, tight_ids):
     mu = muons[kinematic_mask(muons, cfg.mu_min_pt, cfg.mu_max_abs_eta)]
     ele = ele[electron_veto_id(ele, cfg)]
     mu = mu[muon_veto_id(mu, cfg)]
-    wps = sorted({wp for wp, _ in MIXED.values()})
+    wps = sorted({wp for wp, _, _ in MIXED.values()})
     flags = {wp: tight_flags(ele, mu, tight_ids, wp) for wp in wps}
 
     def record(objs, is_electron, which):
@@ -165,14 +176,38 @@ class OverlapProcessor(processor.ProcessorABC):
         out["n_gen_lep"] = ak.to_numpy(ak.num(gen_acc))
         out["n_ident"] = ak.to_numpy(ak.num(ident))
 
-        for sub in ("nosub", "sub"):
-            leps = ident if sub == "sub" else ident[:, :0]
+        tight = ident["tight0.90"]
+        modes = {"nosub": (ident[:, :0], False), "sub": (ident, False), "ab_veto": (ident, True),
+                 "ab_tightE": (ident[~ident.is_electron | tight], True), "ab_tight": (ident[tight], True)}
+        matched_nosub = None
+        for sub, (leps, add_back) in modes.items():
             state = sel.corrector.prepare(ak4, ak8, events.ScoutingMET, events.event, True, leps,
                                           gen_jets=events.GenJet)
-            ak4_c, ak8_c, _ = corrected_collections(sel.corrector, state, ak4, ak8, "nominal")
+            if sub == "nosub":
+                matched_nosub = state.ak4_jer_matched
+            k = sel.corrector.apply(state, "nominal", add_back=add_back)
+            ak4_c = ak.with_field(ak4, k["ak4_pt"], "pt")
+            for f in ("eta", "phi", "mass"):
+                ak4_c = ak.with_field(ak4_c, k[f"ak4_{f}"], f)
+            ak8_c = ak8
+            for f in ("pt", "eta", "phi", "mass", "msoftdrop"):
+                ak8_c = ak.with_field(ak8_c, k[f"ak8_{f}"], f)
+            if add_back:
+                obj = build_objects(ak4_c, ak8_c, ident, cfg.objects)
+                kept = ~sel.jet_veto(ak4_c)
+                cats = categories(obj, cfg.objects)
+                out[f"cat_{sub}"] = category_index({c: ak.to_numpy(m) & kept & triggered[c]
+                                                    for c, m in cats.items()}).astype(np.int8)
+                out[f"n_lep2_{sub}"] = ak.to_numpy(ak.num(obj["lep_veto_c2"]))
+                subj = state.ak4_lepton_p4[:, 3] > 0
+                e4 = np.repeat(np.arange(len(events)), state.ak4_counts)
+                out[f"nsubjets_{sub}"] = np.bincount(e4, weights=subj, minlength=len(events))
+                out[f"nsubmatched_{sub}"] = np.bincount(e4, weights=subj & state.ak4_jer_matched, minlength=len(events))
+                out[f"nsubmatched_nosub_{sub}"] = np.bincount(e4, weights=subj & matched_nosub, minlength=len(events))
+                continue
             obj = build_objects(ak4_c, ak8_c, ident, cfg.objects)
             kept = ~sel.jet_veto(ak4_c)
-            prios = ("jet", "jet_st", "lep", *MIXED) if sub == "sub" else ("jet", "lep")
+            prios = ("jet", "jet_st", "lep", *MIXED, "sub_veto90e") if sub == "sub" else ("jet", "lep")
             for prio in prios:
                 o = dict(obj)
                 if prio == "jet_st":
@@ -180,14 +215,20 @@ class OverlapProcessor(processor.ProcessorABC):
                         o[key] = leptons(ident, with_axes(obj[jets], obj[jets].eta_st, obj[jets].phi_st), cfg.objects)
                 elif prio == "lep":
                     o["lep_veto"] = o["lep_veto_c2"] = o["lep_veto_c3"] = ident
+                elif prio == "sub_veto90e":
+                    kept_leps = ident[~ident.is_electron | ident["tight0.90"]]
+                    for key, jets in (("lep_veto", "ak8"), ("lep_veto_c2", "ak8_sel2"), ("lep_veto_c3", "ak8_sel3")):
+                        o[key] = leptons(kept_leps, obj[jets], cfg.objects)
                 elif prio in MIXED:
-                    wp, min_pt = MIXED[prio]
+                    wp, min_pt, flavours = MIXED[prio]
                     first = ident[f"tight{wp}"] & (ident.pt > min_pt)
+                    if flavours == "e":
+                        first = first & ident.is_electron
                     for key, jets in (("lep_veto", "ak8"), ("lep_veto_c2", "ak8_sel2"), ("lep_veto_c3", "ak8_sel3")):
                         rest = leptons(ident[~first], obj[jets], cfg.objects)
                         o[key] = sort_by_pt(ak.concatenate([ident[first], rest], axis=1))
                 cats = categories(o, cfg.objects)
-                name = prio if prio in MIXED else (f"{sub}_{prio}" if prio != "jet_st" else "sub_jet_st")
+                name = prio if (prio in MIXED or prio == "sub_veto90e") else (f"{sub}_{prio}" if prio != "jet_st" else "sub_jet_st")
                 out[f"cat_{name}"] = category_index({c: ak.to_numpy(m) & kept & triggered[c]
                                                      for c, m in cats.items()}).astype(np.int8)
                 out[f"n_lep2_{name}"] = ak.to_numpy(ak.num(o["lep_veto_c2"]))
@@ -366,6 +407,19 @@ def report(df, out):
         z = zs(v)
         lines.append(f"| {v} | " + " | ".join(fmt(a / b if b else np.nan) for a, b in zip(z[0], z0[0]))
                      + f" | {fmt(z[1] / z0[1])} | {fmt(z[2] / z0[2])} |")
+    lines.append("")
+    lines += ["## 6. Hybrid JER of the subtracted AK4 jets (add-back modes)", "",
+              "Per group: subtracted AK4 jets per preselected event, and the fraction the hybrid JER matches to a "
+              "generator jet, with and without the subtraction of the same jets.", "",
+              "| group | mode | subtracted AK4 jets / event | matched (subtracted) | matched (same jets, not subtracted) |",
+              "|---|---|---|---|---|"]
+    for g, sub in df.groupby("group", sort=False):
+        for m in ("ab_veto", "ab_tightE", "ab_tight"):
+            n = sub[f"nsubjets_{m}"].to_numpy()
+            if n.sum() == 0:
+                continue
+            lines.append(f"| {g} | {m} | {fmt(n.mean())} | {fmt(sub[f'nsubmatched_{m}'].sum() / n.sum(), 2)} | "
+                         f"{fmt(sub[f'nsubmatched_nosub_{m}'].sum() / n.sum(), 2)} |")
     lines.append("")
     (out / "report.md").write_text("\n".join(lines) + "\n")
     return "\n".join(lines)

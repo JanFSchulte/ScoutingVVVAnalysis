@@ -53,6 +53,13 @@ class JetCorrectionConfig:
     ak4_radius: float = 0.4
     ak8_radius: float = 0.8
     jer_match_max_sigma: float = 3.0
+    # Prompt leptons subtracted from the raw jets before JEC/JER, per flavour: "veto" (every identified
+    # lepton) or "tight" (those passing the tight ID, ObjectConfig ele_tight_*/mu_tight). With
+    # lepton_add_back the subtracted leptons are added back, unscaled, to the corrected (JEC, JER)
+    # remainder (JERC FAQ, jets containing prompt leptons); without it the jet stays the remainder.
+    subtract_electrons: str = "veto"
+    subtract_muons: str = "veto"
+    lepton_add_back: bool = False
     # The |eta| range of the JME payloads (JER, jet veto map): a lepton-subtraction remainder
     # pointing beyond it is no physical jet and is removed.
     jme_max_abs_eta: float = 5.191

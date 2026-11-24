@@ -206,3 +206,25 @@ def test_prepare_keeps_the_production_jec_of_unchanged_jets(corrector):
     assert s.ak4_jec[0] == 1.0 / 0.75 and s.ak4_raw_pt[0] == 80.0 * 0.75
     assert s.ak4_raw_pt_nomu[0] == pytest.approx(80.0 * 0.75 * 0.9)
     assert s.ak8_jec[0] == pytest.approx(corrector.jec_ak8.evaluate(2.0, -1.0, -2.0, 300.0, 25.0))
+
+
+def test_lepton_add_back():
+    """Subtract, scale the remainder (a stand-in JEC), add the lepton back: the lepton is not scaled."""
+    from vvv.corrections.jets import _add_p4, _cartesian
+
+    pt, eta, phi, mass = np.array([300.0]), np.array([0.5]), np.array([1.0]), np.array([40.0])
+    lep = _leptons([[(100.0, 0.55, 1.05, True)]])
+    sub = subtract_leptons(pt, eta, phi, mass, np.array([1]), np.array([False]), lep, 0.8, 5.191)
+    assert sub.subtracted[0] and sub.lepton_p4[0, 3] > 0
+    # no correction: the add-back restores the stored jet
+    back = _add_p4(sub.pt, sub.eta, sub.phi, sub.mass, sub.lepton_p4)
+    assert np.allclose([back[0][0], back[1][0], back[2][0], back[3][0]], [300.0, 0.5, 1.0, 40.0], rtol=1e-9)
+    # a factor 1.2 on the remainder only
+    k = 1.2
+    out = _add_p4(sub.pt * k, sub.eta, sub.phi, sub.mass * k, sub.lepton_p4)
+    rem = np.array(_cartesian(sub.pt * k, sub.eta, sub.phi, sub.mass * k)).ravel()
+    exp = rem + sub.lepton_p4[0]
+    assert np.isclose(out[0][0], np.hypot(exp[0], exp[1]))
+    # jets without a subtracted lepton are untouched
+    none = _add_p4(pt, eta, phi, mass, np.zeros((1, 4)))
+    assert none[0][0] == 300.0 and none[3][0] == 40.0

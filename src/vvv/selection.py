@@ -22,6 +22,19 @@ def input_collections(events, cfg: AnalysisConfig):
     return ak4, ak8, electrons, muons
 
 
+def subtracted_leptons(identified, jet_cfg):
+    """The identified leptons subtracted from the jets before JEC/JER (JetCorrectionConfig
+    subtract_electrons / subtract_muons: "veto" = all, "tight" = those passing the tight ID)."""
+    keep = ak.ones_like(identified.pt, dtype=bool)
+    for flavour, choice, is_ele in (("electrons", jet_cfg.subtract_electrons, True),
+                                    ("muons", jet_cfg.subtract_muons, False)):
+        if choice == "tight":
+            keep = keep & ((identified.is_electron != is_ele) | identified.tight)
+        elif choice != "veto":
+            raise ValueError(f"subtract_{flavour} must be 'veto' or 'tight', got {choice!r}")
+    return identified[keep]
+
+
 def trigger_bit(events, path):
     """The decision of one trigger path (DST_PFScouting_JetHT is events.DST.PFScouting_JetHT)."""
     prefix, name = path.split("_", 1)
@@ -114,10 +127,11 @@ class EventSelection:
         triggered = category_triggers(events, self.cfg) if apply_triggers else None
         ak4, ak8, electrons, muons = input_collections(events, self.cfg)
         identified = identified_leptons(electrons, muons, self.cfg.objects)
+        to_subtract = subtracted_leptons(identified, self.cfg.jets)
         rho = None
         if self.cfg.jets.rho_source == "branch":
             rho = events[self.cfg.jets.rho_branch]
-        state = self.corrector.prepare(ak4, ak8, events.ScoutingMET, events.event, is_mc, identified, rho=rho,
+        state = self.corrector.prepare(ak4, ak8, events.ScoutingMET, events.event, is_mc, to_subtract, rho=rho,
                                        gen_jets=events.GenJet if is_mc else None)
 
         out = {}
