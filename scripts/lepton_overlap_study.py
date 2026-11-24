@@ -21,6 +21,8 @@ handling of identified leptons (objects.identified_leptons) inside jets differs:
 - ab_veto:     every identified lepton subtracted before JEC/JER and added back after (JERC FAQ); jet priority
 - ab_tightE:   as ab_veto, subtracting WP90 tight electrons and every identified muon
 - ab_tight:    as ab_veto, subtracting WP90 tight electrons and muons
+- ab_tight_gf: as ab_tight, with the hybrid JER comparing each subtracted jet to its generator jet minus the
+               generator leptons of the subtracted ones (JetCorrectionConfig.jer_subtract_gen_leptons)
 For the add-back modes, the subtracted AK4 jets and how many of them the hybrid JER matches to a generator
 jet, against the same jets without the subtraction.
 
@@ -53,7 +55,8 @@ from vvv.selection import (EventSelection, category_index, category_triggers, co
 from vvv.weights import SampleWeights, TOP_PT_SAMPLES  # noqa: E402
 
 VARIANTS = ("nosub_jet", "sub_jet", "sub_jet_st", "sub_lep", "nosub_lep", "sub_mix90", "sub_mix90_pt30", "sub_mix80",
-            "sub_mix90_e", "sub_veto90e", "ab_veto", "ab_tightE", "ab_tight")
+            "sub_mix90_e", "sub_veto90e", "ab_veto", "ab_tightE", "ab_tight",
+            "ab_tight_gf")
 # name: (tight WP, minimum pT, flavours with the priority: "e", "mu" or "both")
 MIXED = {"sub_mix90": ("0.90", 20.0, "both"), "sub_mix90_pt30": ("0.90", 30.0, "both"), "sub_mix80": ("0.80", 20.0, "both"),
          "sub_mix90_e": ("0.90", 20.0, "e")}
@@ -177,12 +180,13 @@ class OverlapProcessor(processor.ProcessorABC):
         out["n_ident"] = ak.to_numpy(ak.num(ident))
 
         tight = ident["tight0.90"]
-        modes = {"nosub": (ident[:, :0], False), "sub": (ident, False), "ab_veto": (ident, True),
-                 "ab_tightE": (ident[~ident.is_electron | tight], True), "ab_tight": (ident[tight], True)}
+        modes = {"nosub": (ident[:, :0], False, None), "sub": (ident, False, None), "ab_veto": (ident, True, None),
+                 "ab_tightE": (ident[~ident.is_electron | tight], True, None), "ab_tight": (ident[tight], True, None),
+                 "ab_tight_gf": (ident[tight], True, gen)}
         matched_nosub = None
-        for sub, (leps, add_back) in modes.items():
+        for sub, (leps, add_back, gen_leps) in modes.items():
             state = sel.corrector.prepare(ak4, ak8, events.ScoutingMET, events.event, True, leps,
-                                          gen_jets=events.GenJet)
+                                          gen_jets=events.GenJet, gen_leptons=gen_leps)
             if sub == "nosub":
                 matched_nosub = state.ak4_jer_matched
             k = sel.corrector.apply(state, "nominal", add_back=add_back)
@@ -194,7 +198,7 @@ class OverlapProcessor(processor.ProcessorABC):
                 ak8_c = ak.with_field(ak8_c, k[f"ak8_{f}"], f)
             if add_back:
                 obj = build_objects(ak4_c, ak8_c, ident, cfg.objects)
-                kept = ~sel.jet_veto(ak4_c)
+                kept = ~sel.jet_veto(ak4_c, muons)
                 cats = categories(obj, cfg.objects)
                 out[f"cat_{sub}"] = category_index({c: ak.to_numpy(m) & kept & triggered[c]
                                                     for c, m in cats.items()}).astype(np.int8)
@@ -206,7 +210,7 @@ class OverlapProcessor(processor.ProcessorABC):
                 out[f"nsubmatched_nosub_{sub}"] = np.bincount(e4, weights=subj & matched_nosub, minlength=len(events))
                 continue
             obj = build_objects(ak4_c, ak8_c, ident, cfg.objects)
-            kept = ~sel.jet_veto(ak4_c)
+            kept = ~sel.jet_veto(ak4_c, muons)
             prios = ("jet", "jet_st", "lep", *MIXED, "sub_veto90e") if sub == "sub" else ("jet", "lep")
             for prio in prios:
                 o = dict(obj)
@@ -414,7 +418,7 @@ def report(df, out):
               "| group | mode | subtracted AK4 jets / event | matched (subtracted) | matched (same jets, not subtracted) |",
               "|---|---|---|---|---|"]
     for g, sub in df.groupby("group", sort=False):
-        for m in ("ab_veto", "ab_tightE", "ab_tight"):
+        for m in ("ab_veto", "ab_tightE", "ab_tight", "ab_tight_gf"):
             n = sub[f"nsubjets_{m}"].to_numpy()
             if n.sum() == 0:
                 continue

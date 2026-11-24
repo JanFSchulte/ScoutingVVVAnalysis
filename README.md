@@ -416,33 +416,36 @@ following changes are deliberate and make the port differ from legacy.
   (JMAR; CAT payload), with charged multiplicity = charged hadrons + electrons + muons, neutral =
   neutral hadrons + photons + HF hadrons + HF EM. Compared with the legacy cuts it counts muons in
   the charged multiplicity.
-- **Lepton subtraction** (`corrections/jets.py: subtract_leptons`). Following the JERC prescription
-  for jets containing prompt leptons, each identified lepton (veto ID and isolation, before any
-  cleaning) is subtracted from the raw four-momentum of its closest eligible AK4 jet (dR < 0.4) and
-  AK8 jet (dR < 0.8) before JEC and JER, and not added back. Every jet is eligible for an electron;
-  for a muon only jets that contain a muon candidate are, so a muon goes to the closest such jet.
-  Scouting jets contain no electron candidates: the HLT particle flow
-  takes an electron as a charged hadron and photons, which stay in the jet around it (for
-  99.8 % of the identified electrons with pT > 20 GeV an AK4 jet within 0.4 has a raw pT above 0.9 x
-  the electron pT). The JEC of a subtracted AK4 jet is re-evaluated on the remainder; Type-1 MET uses
-  the remainders. A remainder without positive energy or pT, or pointing beyond |eta| = 5.191 (the
-  range of the JME payloads; only remainders of a few GeV get there), is removed. The AK8
-  soft-drop mass is not subtracted: no soft-drop subjets are stored. The categories keep the
-  jet-priority cleaning (leptons within 0.8 of the V-candidate AK8 jets are not counted), with
-  the axes of the subtracted jets: subtraction moves a jet axis away from the lepton (dR grows
-  roughly as dR / (1 - pT(lepton)/pT(jet))), and an AK8 jet that falls below 175 GeV is no V
-  candidate, so some leptons near V candidates now count. Which axes the cleaning uses is to be
-  discussed (to-do).
+- **Lepton subtraction and add-back** (`corrections/jets.py: subtract_leptons`, `selection.subtracted_leptons`).
+  Following the JERC prescription for jets containing prompt leptons, the prompt leptons are subtracted
+  from the raw four-momentum of their closest eligible AK4 jet (dR < 0.4) and AK8 jet (dR < 0.8) before
+  JEC and JER, and added back, unscaled, to the corrected remainder (`JetCorrectionConfig.lepton_add_back`).
+  The prompt leptons are the identified leptons passing the WP90 tight ID (`subtract_electrons` /
+  `subtract_muons` = "tight"; tight IDs from `scripts/lepton_id_tune.py`, `ObjectConfig.ele_tight_*`,
+  `mu_tight`), so leptons from heavy-flavour decays stay in their jets. Every jet is eligible for an
+  electron; for a muon only jets that contain a muon candidate are. Scouting jets contain no electron
+  candidates: the HLT particle flow takes an electron as a charged hadron and photons, which stay in the
+  jet around it. The JEC of a subtracted AK4 jet is re-evaluated on the remainder; Type-1 MET propagates
+  the corrections of the remainders only. A remainder without positive energy or pT, or pointing beyond
+  |eta| = 5.191, is removed (the jet is then its leptons). The AK8 soft-drop mass is never subtracted (no
+  subjets are stored), consistent with the add-back. The categories keep the jet-priority cleaning
+  (leptons within 0.8 of the V-candidate AK8 jets are not counted). Studies of the choices (subtraction,
+  add-back, priority, tight IDs, a retrained mixed priority): `scripts/lepton_overlap_study.py`,
+  `${VVV_WORK}/lepton_overlap/`, `${VVV_WORK}/lepmix/report.md`.
 - **JER.** The hybrid method of JERC: a generator jet matches if dR < R/2 and
   |pT - pT_gen| < 3 sigma_JER pT (pT after the nominal JEC), then the jet is scaled, otherwise
   smeared stochastically (`JERSmear` of 2026-09-18, smeared pT >= 0.01 GeV). No scouting JER exists:
   AK4 jets use the offline `Summer24Prompt24_JRV2_MC` AK4PFPuppi JER, AK8 jets the AK8PFPuppi one
   (ScaleFactor and fractional SFUncertainty). AK4 jets are matched to `GenJet` through
-  `genJetIdx`. The productions store no AK8 generator jets (`genJetAK8Idx` points into a collection
+  `genJetIdx`. A lepton-subtracted AK4 jet is compared with its generator jet minus the generator prompt
+  leptons matched (same flavour, dR < 0.1) to the subtracted leptons (`jer_subtract_gen_leptons`): the
+  generator jets contain the leptons, so the remainder would otherwise fail the pT criterion. The
+  productions store no AK8 generator jets (`genJetAK8Idx` points into a collection
   that is not written), so every AK8 jet is smeared stochastically.
 - **Jet veto map** (`selection.JetVetoMap`, `Summer24Prompt24_RunBCDEFGHI_V1`, key `jetvetomap`).
-  An event is rejected if any AK4 jet with corrected pT > 15 GeV, passing the jet ID and with
-  chEmEF + neEmEF < 0.9 lies in a vetoed (eta, phi) bin; per jet configuration, for data and MC,
+  Mandatory in Run 3 (JERC). An event is rejected if any AK4 jet with corrected pT > 15 GeV, passing
+  the Tight jet ID (`ScoutingPFJetRecluster_Tight`, `jet_veto_jet_id`), with chEmEF + neEmEF < 0.9 and
+  no muon within dR < 0.2 (`jet_veto_muon_dr`) lies in a vetoed (eta, phi) bin; per jet configuration, for data and MC,
   in the analysis categories and the ttbar CR. The cutflows of `vvv run`, `vvv ttbar-cr` and
   `vvv trigger-efficiency` record `jet_veto_rejected`. The stored AK4 jets have raw pT >= ~20 GeV
   (the clustering threshold; the inputs drop raw pT < 19.9 GeV), so the effective veto threshold is

@@ -284,6 +284,7 @@ class SubtractedJets:
     subtracted: np.ndarray  # a lepton was subtracted
     muon_energy: np.ndarray  # energy of the subtracted muons
     lepton_p4: np.ndarray  # (n_jets, 4): px, py, pz, E of the subtracted leptons (0 if none)
+    lepton_jet: np.ndarray  # per lepton (flat over the chunk): the flat index of its jet, -1 if none
 
 
 def subtract_leptons(jet_pt, jet_eta, jet_phi, jet_mass, jet_counts, has_muon, leptons, radius, max_abs_eta):
@@ -309,6 +310,7 @@ def subtract_leptons(jet_pt, jet_eta, jet_phi, jet_mass, jet_counts, has_muon, l
     subtracted = np.zeros(len(jet_pt), dtype=bool)
     lepton_p4 = np.zeros((len(jet_pt), 4))
     lep_counts = ak.to_numpy(ak.num(leptons))
+    lepton_jet = np.full(int(lep_counts.sum()), -1, dtype=np.int64)
     if len(jet_pt) and lep_counts.sum():
         lep_event = np.repeat(np.arange(len(lep_counts)), lep_counts)
         l_pt, l_eta, l_phi = (_flat(leptons[f]) for f in ("pt", "eta", "phi"))
@@ -327,6 +329,7 @@ def subtract_leptons(jet_pt, jet_eta, jet_phi, jet_mass, jet_counts, has_muon, l
             order = np.lexsort((cand_dr, cand_lep))  # by lepton, then by deltaR
             first = np.unique(cand_lep[order], return_index=True)[1]
             lep_i, jet_i = cand_lep[order][first], cand_jet[order][first]
+            lepton_jet[lep_i] = jet_i
             lx, ly, lz, le = _cartesian(l_pt[lep_i], l_eta[lep_i], l_phi[lep_i], 0.0)
             for k, (component, lepton_part) in enumerate(((px, lx), (py, ly), (pz, lz), (energy, le))):
                 np.subtract.at(component, jet_i, lepton_part)
@@ -351,7 +354,32 @@ def subtract_leptons(jet_pt, jet_eta, jet_phi, jet_mass, jet_counts, has_muon, l
         subtracted=subtracted,
         muon_energy=muon_energy,
         lepton_p4=lepton_p4,
+        lepton_jet=lepton_jet,
     )
+
+
+def gen_lepton_p4_per_jet(leptons, lepton_jet, gen_leptons, n_jets, max_dr):
+    """(n_jets, 4) px, py, pz, E of the generator leptons matched (same flavour, closest within max_dr) to
+    the leptons subtracted from each jet (lepton_jet from subtract_leptons; gen_leptons: jagged GenPart
+    records with pt, eta, phi, pdgId)."""
+    out = np.zeros((n_jets, 4))
+    if not len(lepton_jet) or not (lepton_jet >= 0).any():
+        return out
+    pairs = ak.cartesian([leptons, gen_leptons], axis=1, nested=True)
+    lep, gen = pairs["0"], pairs["1"]
+    dphi = (lep.phi - gen.phi + np.pi) % (2 * np.pi) - np.pi
+    dr = np.hypot(lep.eta - gen.eta, dphi)
+    same = ak.where(lep.is_electron, abs(gen.pdgId) == 11, abs(gen.pdgId) == 13)
+    dr = ak.where(same & (dr < max_dr), dr, np.inf)
+    best = ak.argmin(dr, axis=2, keepdims=True)
+    found = ak.to_numpy(ak.flatten(ak.fill_none(ak.firsts(dr[best], axis=2), np.inf))) < max_dr
+    g = {f: ak.to_numpy(ak.flatten(ak.fill_none(ak.firsts(gen[f][best], axis=2), 0.0))).astype(np.float64)
+         for f in ("pt", "eta", "phi")}
+    use = found & (lepton_jet >= 0)
+    px, py, pz, e = _cartesian(g["pt"], g["eta"], g["phi"], 0.0)
+    for k, comp in enumerate((px, py, pz, e)):
+        np.add.at(out[:, k], lepton_jet[use], comp[use])
+    return out
 
 
 def matched_gen_jets(gen_index, gen_jets):
@@ -460,14 +488,15 @@ class JetCorrector:
                                   JER=resolution, JERSF=scale)
         return out, matched
 
-    def prepare(self, ak4, ak8, met, event, is_mc, leptons, rho=None, gen_jets=None):
+    def prepare(self, ak4, ak8, met, event, is_mc, leptons, rho=None, gen_jets=None, gen_leptons=None):
         """Evaluate everything the jet configurations share.
 
         ak4/ak8 are the (truncated, raw-pT-filtered) input collections in stored order; met the
         ScoutingMET record; event the event number; leptons the identified leptons subtracted from
         the jets (objects.identified_leptons); gen_jets the GenJet collection (MC) the AK4
-        genJetIdx points into. The productions store no AK8 generator jets, so every AK8 jet is
-        smeared stochastically.
+        genJetIdx points into; gen_leptons the generator prompt leptons (MC, for the hybrid JER of
+        lepton-subtracted jets, cfg.jer_subtract_gen_leptons). The productions store no AK8 generator
+        jets, so every AK8 jet is smeared stochastically.
         """
         n_events = len(event)
         c4 = ak.to_numpy(ak.num(ak4))
@@ -533,6 +562,20 @@ class JetCorrector:
             seed = (event_np & np.uint64(0x7FFFFFFF)).astype(np.int64)
             if good4.any():
                 gen_pt, gen_eta, gen_phi = matched_gen_jets(ak4.genJetIdx, gen_jets)
+                if self.cfg.jer_subtract_gen_leptons and gen_leptons is not None and sub4.subtracted.any():
+                    # generator jet minus the generator leptons of the subtracted ones (massless jets suffice
+                    # for the pT and axis comparison of the hybrid matching)
+                    glep = gen_lepton_p4_per_jet(leptons, sub4.lepton_jet, gen_leptons, len(sub4.pt),
+                                                 self.cfg.gen_lepton_match_dr)
+                    has = (glep[:, 3] > 0) & (gen_pt > 0)
+                    if has.any():
+                        px, py, pz, _ = _cartesian(gen_pt, gen_eta, gen_phi, 0.0)
+                        px, py, pz = px - glep[:, 0], py - glep[:, 1], pz - glep[:, 2]
+                        rest_pt = np.hypot(px, py)
+                        alive = has & (rest_pt > 1e-3)
+                        gen_eta = np.where(alive, np.arcsinh(pz / np.where(alive, rest_pt, 1.0)), gen_eta)
+                        gen_phi = np.where(alive, np.arctan2(py, px), gen_phi)
+                        gen_pt = np.where(has, np.where(alive, rest_pt, -1.0), gen_pt)
                 g = good4
                 jer4[g], matched4[g] = self._jer_factors(
                     self.jer_ak4, self.cfg.ak4_radius, (sub4.pt * jec4)[g], sub4.eta[g], sub4.phi[g], rho4[g],

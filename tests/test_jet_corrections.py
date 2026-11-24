@@ -151,7 +151,19 @@ def test_jet_veto_map():
         _jets(pt=[20.0], eta=[eta], phi=[phi], neHEF=[0.995]),
         _jets(pt=[20.0], eta=[eta0], phi=[phi0]),
     ])
-    assert veto(events).tolist() == [True, False, False, False]
+    from coffea.nanoevents.methods import candidate
+
+    def muons(rows):
+        return ak.zip({"pt": [[30.0 for _ in r] for r in rows], "eta": [[x[0] for x in r] for r in rows],
+                       "phi": [[x[1] for x in r] for r in rows], "mass": [[0.1 for _ in r] for r in rows],
+                       "charge": [[1 for _ in r] for r in rows]},
+                      with_name="PtEtaPhiMCandidate", behavior=candidate.behavior)
+
+    no_mu = muons([[], [], [], []])
+    assert veto(events, no_mu).tolist() == [True, False, False, False]
+    # a muon within dR 0.2 of the vetoed jet removes it from the veto; one farther away does not
+    assert veto(events, muons([[(eta, phi + 0.1)], [], [], []])).tolist() == [False, False, False, False]
+    assert veto(events, muons([[(eta, phi + 0.5)], [], [], []])).tolist() == [True, False, False, False]
 
 
 def test_prepare_end_to_end(corrector):
@@ -228,3 +240,19 @@ def test_lepton_add_back():
     # jets without a subtracted lepton are untouched
     none = _add_p4(pt, eta, phi, mass, np.zeros((1, 4)))
     assert none[0][0] == 300.0 and none[3][0] == 40.0
+
+
+def test_gen_lepton_p4_per_jet():
+    """The generator lepton matched to a subtracted lepton is assigned to that lepton's jet; other flavours,
+    far leptons and unsubtracted leptons are not."""
+    from vvv.corrections.jets import gen_lepton_p4_per_jet
+
+    leptons = _leptons([[(100.0, 0.5, 1.0, True), (50.0, -1.0, 0.0, False)]])
+    gen = ak.zip({"pt": [[98.0, 49.0, 30.0]], "eta": [[0.51, -1.0, 0.5]], "phi": [[1.0, 0.02, 1.0]],
+                  "pdgId": [[11, 13, -13]]})
+    # lepton 0 was subtracted from jet 1, lepton 1 from no jet
+    out = gen_lepton_p4_per_jet(leptons, np.array([1, -1]), gen, 3, 0.1)
+    assert np.all(out[0] == 0) and np.all(out[2] == 0)
+    assert np.isclose(np.hypot(out[1, 0], out[1, 1]), 98.0)  # the electron, not the nearby muon
+    # nothing subtracted: zeros
+    assert not gen_lepton_p4_per_jet(leptons, np.array([-1, -1]), gen, 3, 0.1).any()

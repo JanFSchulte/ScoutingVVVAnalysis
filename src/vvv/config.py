@@ -57,9 +57,15 @@ class JetCorrectionConfig:
     # lepton) or "tight" (those passing the tight ID, ObjectConfig ele_tight_*/mu_tight). With
     # lepton_add_back the subtracted leptons are added back, unscaled, to the corrected (JEC, JER)
     # remainder (JERC FAQ, jets containing prompt leptons); without it the jet stays the remainder.
-    subtract_electrons: str = "veto"
-    subtract_muons: str = "veto"
-    lepton_add_back: bool = False
+    # Default (2026-11-24): WP90 tight electrons and muons, added back.
+    subtract_electrons: str = "tight"
+    subtract_muons: str = "tight"
+    lepton_add_back: bool = True
+    # Hybrid JER of a lepton-subtracted jet: compare it with its generator jet minus the generator prompt
+    # leptons matched (same flavour, dR < gen_lepton_match_dr) to the subtracted leptons; the generator jets
+    # contain the leptons, so otherwise the remainder fails the pT criterion and is smeared stochastically.
+    jer_subtract_gen_leptons: bool = True
+    gen_lepton_match_dr: float = 0.1
     # The |eta| range of the JME payloads (JER, jet veto map): a lepton-subtraction remainder
     # pointing beyond it is no physical jet and is removed.
     jme_max_abs_eta: float = 5.191
@@ -168,14 +174,17 @@ class AnalysisConfig:
     # {category: trigger paths}; NanoEvents reads DST_PFScouting_JetHT as events.DST.PFScouting_JetHT.
     triggers: dict = field(default_factory=_category_triggers)
     lumi_mask: Path = DATA_DIR / "lumi" / "Cert_Collisions2024_378981_386951_Golden.json"
-    # Jet veto map (JERC, Run 3): the event is rejected if any AK4 jet with corrected pT above
-    # jet_veto_min_pt, passing the jet ID and with (chEmEF + neEmEF) below jet_veto_max_em_fraction,
-    # lies in a vetoed (eta, phi) bin. Data and MC alike.
+    # Jet veto map (JERC, Run 3, mandatory): the event is rejected if any AK4 jet with corrected pT above
+    # jet_veto_min_pt, passing the jet ID jet_veto_jet_id (Tight), with (chEmEF + neEmEF) below
+    # jet_veto_max_em_fraction and no muon (ScoutingMuonVtx) within jet_veto_muon_dr lies in a vetoed
+    # (eta, phi) bin. Data and MC alike.
     jet_veto_file: Path = JME_2024 / "jetvetomaps.json.gz"
     jet_veto_map: str = "Summer24Prompt24_RunBCDEFGHI_V1"
     jet_veto_type: str = "jetvetomap"
     jet_veto_min_pt: float = 15.0
     jet_veto_max_em_fraction: float = 0.9
+    jet_veto_jet_id: str = "ScoutingPFJetRecluster_Tight"
+    jet_veto_muon_dr: float = 0.2
     jet_variations: tuple[str, ...] = (
         "jes_up",
         "jes_down",

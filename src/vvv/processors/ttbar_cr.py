@@ -34,7 +34,8 @@ from vvv.ml.inference import threshold_mask
 from vvv.objects import ak4_jet_id, kinematic_mask, min_delta_r, p4_pt_eta, sort_by_pt
 from vvv.processors.analysis import _chunk_id
 from vvv.objects import identified_leptons
-from vvv.selection import JetVetoMap, corrected_collections, input_collections
+from vvv.selection import (JetVetoMap, corrected_collections, gen_prompt_leptons, input_collections,
+                           subtracted_leptons)
 from vvv.variables import AK4, AK8, DEF, Kin, _max_value, _nth_max, _safe_div, _slot, _wrap, passthrough
 from vvv.weights import SampleWeights
 
@@ -226,8 +227,10 @@ class TtbarCRSelection:
         rho = None
         if self.cfg.analysis.jets.rho_source == "branch":
             rho = events[self.cfg.analysis.jets.rho_branch]
-        state = self.corrector.prepare(ak4, ak8, events.ScoutingMET, events.event, is_mc, identified, rho=rho,
-                                       gen_jets=events.GenJet if is_mc else None)
+        state = self.corrector.prepare(ak4, ak8, events.ScoutingMET, events.event, is_mc,
+                                       subtracted_leptons(identified, self.cfg.analysis.jets), rho=rho,
+                                       gen_jets=events.GenJet if is_mc else None,
+                                       gen_leptons=gen_prompt_leptons(events.GenPart) if is_mc else None)
         out = {}
         for name in configurations:
             if name != "nominal" and not is_mc:
@@ -235,7 +238,7 @@ class TtbarCRSelection:
             ak4_c, ak8_c, k = corrected_collections(self.corrector, state, ak4, ak8, name)
             obj = cr_objects(ak4_c, ak8_c, muons, self.cfg)
             obj["met_pt"], obj["met_phi"] = k["met_pt"], k["met_phi"]
-            obj["jet_veto"] = self.jet_veto(ak4_c)
+            obj["jet_veto"] = self.jet_veto(ak4_c, muons)
             out[name] = obj
         return out, {"rho_ok": state.rho_ok}
 
