@@ -97,9 +97,9 @@ class JetVetoMap:
     """The JERC jet veto map: True for events to reject.
 
     Run 3 prescription: reject the event if any AK4 jet with fully corrected pT above
-    jet_veto_min_pt, passing the Tight jet ID (jet_veto_jet_id), with (chEmEF + neEmEF) below
-    jet_veto_max_em_fraction and no muon within jet_veto_muon_dr lies in a vetoed (eta, phi) bin
-    (map value > 0), for data and MC alike. Evaluated per jet configuration, since the pT threshold
+    jet_veto_min_pt, passing the scouting TightLeptonVeto jet ID (jet_veto_jet_id) and with
+    (chEmEF + neEmEF) below jet_veto_max_em_fraction lies in a vetoed (eta, phi) bin (map value > 0),
+    for data and MC alike; with jet_veto_muon_dr, jets with a muon within that dR are not used. Evaluated per jet configuration, since the pT threshold
     sees the jet variations.
     """
 
@@ -111,11 +111,13 @@ class JetVetoMap:
         c = self.cfg
         em = ak4.chEmEF + ak4.neEmEF
         jet_id = scouting_jet_id(ak4, replace(c.objects, jet_id=c.jet_veto_jet_id))
-        pairs = ak.cartesian([ak.zip({"eta": ak4.eta, "phi": ak4.phi}), ak.zip({"eta": muons.eta, "phi": muons.phi})],
-                             axis=1, nested=True)
-        dphi = (pairs["0"].phi - pairs["1"].phi + np.pi) % (2 * np.pi) - np.pi
-        min_dr = ak.fill_none(ak.min(np.hypot(pairs["0"].eta - pairs["1"].eta, dphi), axis=2), np.inf)
-        no_muon = min_dr > c.jet_veto_muon_dr
+        no_muon = True
+        if c.jet_veto_muon_dr is not None:
+            pairs = ak.cartesian([ak.zip({"eta": ak4.eta, "phi": ak4.phi}),
+                                  ak.zip({"eta": muons.eta, "phi": muons.phi})], axis=1, nested=True)
+            dphi = (pairs["0"].phi - pairs["1"].phi + np.pi) % (2 * np.pi) - np.pi
+            min_dr = ak.fill_none(ak.min(np.hypot(pairs["0"].eta - pairs["1"].eta, dphi), axis=2), np.inf)
+            no_muon = min_dr > c.jet_veto_muon_dr
         jets = ak4[(ak4.pt > c.jet_veto_min_pt) & jet_id & (em < c.jet_veto_max_em_fraction) & no_muon]
         eta = ak.to_numpy(ak.flatten(jets.eta)).astype(np.float64)
         phi = ak.to_numpy(ak.flatten(jets.phi)).astype(np.float64)

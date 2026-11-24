@@ -160,10 +160,14 @@ def test_jet_veto_map():
                       with_name="PtEtaPhiMCandidate", behavior=candidate.behavior)
 
     no_mu = muons([[], [], [], []])
+    near = muons([[(eta, phi + 0.1)], [], [], []])
     assert veto(events, no_mu).tolist() == [True, False, False, False]
-    # a muon within dR 0.2 of the vetoed jet removes it from the veto; one farther away does not
-    assert veto(events, muons([[(eta, phi + 0.1)], [], [], []])).tolist() == [False, False, False, False]
-    assert veto(events, muons([[(eta, phi + 0.5)], [], [], []])).tolist() == [True, False, False, False]
+    assert veto(events, near).tolist() == [True, False, False, False]  # no muon overlap by default
+    # optional: a muon within jet_veto_muon_dr of the vetoed jet removes it from the veto; one farther does not
+    from dataclasses import replace
+    veto_mu = JetVetoMap(replace(DEFAULT, jet_veto_muon_dr=0.2))
+    assert veto_mu(events, near).tolist() == [False, False, False, False]
+    assert veto_mu(events, muons([[(eta, phi + 0.5)], [], [], []])).tolist() == [True, False, False, False]
 
 
 def test_prepare_end_to_end(corrector):
@@ -256,3 +260,30 @@ def test_gen_lepton_p4_per_jet():
     assert np.isclose(np.hypot(out[1, 0], out[1, 1]), 98.0)  # the electron, not the nearby muon
     # nothing subtracted: zeros
     assert not gen_lepton_p4_per_jet(leptons, np.array([-1, -1]), gen, 3, 0.1).any()
+
+
+def test_scouting_jet_id_table():
+    """The CAT ScoutingPFJetRecluster_TightLeptonVeto payload against the JMAR scouting jet ID table
+    (|eta| < 2.6: NHF < 0.99, NEMF < 0.90, constituents > 1, MUF < 0.80, charged multiplicity > 0;
+    2.6-2.7: NEMF < 0.99, MUF < 0.80; 2.7-3.0: NEMF < 0.99, neutral particles > 0)."""
+    import correctionlib
+
+    corr = correctionlib.CorrectionSet.from_file(str(DEFAULT.objects.jet_id_file))[DEFAULT.objects.jet_id]
+
+    def passes(eta, **kw):
+        jet = dict(eta=eta, chHEF=0.5, neHEF=0.2, chEmEF=0.0, neEmEF=0.2, muEF=0.0, chMultiplicity=5,
+                   neMultiplicity=3, multiplicity=8)
+        jet.update(kw)
+        return corr.evaluate(*(jet[i.name] for i in corr.inputs)) > 0.5
+
+    one = dict(multiplicity=1, chMultiplicity=1, neMultiplicity=0)
+    for eta in (1.0, -2.0):
+        assert passes(eta) and passes(eta, neHEF=0.985) and passes(eta, neEmEF=0.895) and passes(eta, muEF=0.79)
+        assert not passes(eta, neHEF=0.995) and not passes(eta, neEmEF=0.905) and not passes(eta, muEF=0.81)
+        assert not passes(eta, **one) and not passes(eta, chMultiplicity=0, neMultiplicity=8)
+    for eta in (2.65, -2.65):
+        assert passes(eta, neHEF=0.995) and passes(eta, neEmEF=0.98) and passes(eta, **one)
+        assert not passes(eta, neEmEF=0.995) and not passes(eta, muEF=0.81)
+    for eta in (2.85, -2.85):
+        assert passes(eta, muEF=0.9) and passes(eta, chMultiplicity=0) and passes(eta, neEmEF=0.98)
+        assert not passes(eta, neEmEF=0.995) and not passes(eta, neMultiplicity=0, multiplicity=5)

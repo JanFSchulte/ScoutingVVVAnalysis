@@ -444,8 +444,10 @@ following changes are deliberate and make the port differ from legacy.
   that is not written), so every AK8 jet is smeared stochastically.
 - **Jet veto map** (`selection.JetVetoMap`, `Summer24Prompt24_RunBCDEFGHI_V1`, key `jetvetomap`).
   Mandatory in Run 3 (JERC). An event is rejected if any AK4 jet with corrected pT > 15 GeV, passing
-  the Tight jet ID (`ScoutingPFJetRecluster_Tight`, `jet_veto_jet_id`), with chEmEF + neEmEF < 0.9 and
-  no muon within dR < 0.2 (`jet_veto_muon_dr`) lies in a vetoed (eta, phi) bin; per jet configuration, for data and MC,
+  the TightLeptonVeto jet ID in its scouting version (`ScoutingPFJetRecluster_TightLeptonVeto`, checked cut by cut
+  against the JMAR scouting table; beyond |eta| 3.0 the payload keeps the 2.7-3.0 criteria) and with
+  chEmEF + neEmEF < 0.9 lies in a vetoed (eta, phi) bin (optional muon overlap: `jet_veto_muon_dr`, off);
+  per jet configuration, for data and MC,
   in the analysis categories and the ttbar CR. The cutflows of `vvv run`, `vvv ttbar-cr` and
   `vvv trigger-efficiency` record `jet_veto_rejected`. The stored AK4 jets have raw pT >= ~20 GeV
   (the clustering threshold; the inputs drop raw pT < 19.9 GeV), so the effective veto threshold is
