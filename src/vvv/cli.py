@@ -14,9 +14,11 @@ FILELIST_DIR = Path(__file__).resolve().parents[2] / "data" / "filelists"
 METADATA_DIR = Path(__file__).resolve().parents[2] / "metadata"
 XCACHE = "root://xcache.cms.rcac.purdue.edu/"
 GLOBAL = "root://cms-xrd-global.cern.ch/"
-# "auto" (legacy input_xrootd_prefixes): Purdue EOS for the files stored there, else the global
-# redirector. XCache times out on these user files.
-AUTO_REDIRECTORS = {"/store/user/jschulte/": "root://eos.cms.rcac.purdue.edu/"}
+# "auto" (legacy input_xrootd_prefixes): Purdue EOS for the files stored there, IHEP for the data_2024
+# ScoutingNano (the global redirector timed out on them, 2026-11-24), else the global redirector.
+# XCache times out on these user files.
+AUTO_REDIRECTORS = {"/store/user/jschulte/": "root://eos.cms.rcac.purdue.edu/",
+                    "/store/user/yiyangz/": "root://cmsfed.ihep.ac.cn:1094/"}
 
 
 def _work_dir():
