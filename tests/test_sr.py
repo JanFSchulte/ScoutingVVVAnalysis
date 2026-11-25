@@ -189,3 +189,20 @@ def test_deterministic_tie_break(tmp_path, abcd):
     assert run(shuffled, True)[0] == ref
     bins = list(csv.DictReader(ref.splitlines()))
     assert len(bins) == 2 and report["tie_break"] == "deterministic"
+
+
+@pytest.mark.parametrize("deterministic", [False, True])
+def test_bkg_rel_syst(deterministic):
+    """bkg_rel_syst f adds (f B)^2 to sigma_B^2 in the reported significance, and the boxes chosen with it
+    are purer (higher S/B) than without."""
+    proba, w, y, sample, _ = _toy()
+    inputs = ScanInputs(proba, w, y, sample, CLASSES, [True, False, False])
+    tb = "deterministic" if deterministic else "legacy"
+    bins0, _ = optimise(_cfg(tie_break=tb), inputs, log=lambda m: None)
+    bins, _ = optimise(_cfg(tie_break=tb, bkg_rel_syst=0.3), inputs, log=lambda m: None)
+    for b in bins:
+        assert b["bkg_rel_syst"] == 0.3
+        assert b["sigma_B"] ** 2 == pytest.approx(b["B_err"] ** 2 + (0.3 * b["B"]) ** 2, rel=1e-9)
+        assert b["significance"] == pytest.approx(float(asimov_z(b["S"], b["B"], b["sigma_B"] ** 2)), rel=1e-9)
+    purity = lambda bs: sum(b["S"] for b in bs) / sum(b["B"] for b in bs)
+    assert purity(bins) >= purity(bins0)

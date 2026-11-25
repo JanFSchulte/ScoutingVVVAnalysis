@@ -16,6 +16,9 @@ background uncertainty sigma_B^2 (Cowan):
 sigma_B^2 is the sum w^2 of the background MC; with abcd_uncertainty the QCD part is replaced
 by the ABCD variance of a QCD prediction from msoftdrop control windows (abcd_qcd_variance)
 plus (nonclosure x QCD)^2, and boxes need min_control_weight expected control events.
+bkg_rel_syst = f (config key, default 0) adds (f x B_MC)^2, a relative systematic uncertainty of the MC
+background (all background, or the non-QCD part with abcd_uncertainty), so that large low-purity
+boxes that systematics would swamp in the fit are not preferred.
 
 Every coarse-stage box has its edges on the coarse grid, so with cells=True the events are
 first summed into the occupied coarse cells and the coarse stage runs on those; the fine stage
@@ -107,6 +110,7 @@ class SRConfig:
     max_threads: int = 8
     progress_every_seconds: float = 30.0
     zero_count_floor: bool = False
+    bkg_rel_syst: float = 0.0
     exclude_samples: list = field(default_factory=list)
     abcd: AbcdConfig | None = None
     tie_break: str = "legacy"
@@ -137,6 +141,7 @@ class SRConfig:
             max_threads=max(1, int(d.get("max_threads", 8))),
             progress_every_seconds=float(d.get("progress_every_seconds", 30.0)),
             zero_count_floor=bool(d.get("zero_count_floor", False)),
+            bkg_rel_syst=float(d.get("bkg_rel_syst", 0.0)),
             exclude_samples=list(d.get("exclude_samples", [])),
             abcd=AbcdConfig.from_dict(d["abcd_uncertainty"]) if d.get("abcd_uncertainty") is not None else None,
             tie_break=str(d.get("tie_break", "legacy")),
@@ -754,8 +759,10 @@ def evaluate_region(ctx, rows, lo, hi, stats=None):
             # The interval sweep applies min_control_weight to the values it supplies.
             if ctx.min_control > 0.0 and c_count < ctx.min_control:
                 return None
+            if cfg.bkg_rel_syst > 0.0:
+                B2 += (cfg.bkg_rel_syst * (B - float(rows.q[m].sum()))) ** 2
         else:
-            B2 = sB * sB + ctx.floor_variance(rows, m)
+            B2 = sB * sB + ctx.floor_variance(rows, m) + (cfg.bkg_rel_syst * B) ** 2
     else:
         S, B, B2 = float(stats[0]), float(stats[1]), float(stats[2])
         S_e, B_e = (int(stats[3]), int(stats[4])) if cfg.need_counts else (-1, -1)
@@ -810,6 +817,10 @@ def top_intervals_on_axis(ctx, rows, d, lo, hi, edges, top_n):
         pQ = np.r_[0.0, np.cumsum(h["q"])]
         Q_mat = pQ[b_idx] - pQ[a_idx]
         B2_mat = B2_mat + abcd_qcd_variance(ctx.tf, c_mats, Q_mat) + ctx.nc2 * Q_mat * Q_mat
+        if cfg.bkg_rel_syst > 0.0:
+            B2_mat = B2_mat + (cfg.bkg_rel_syst * (B_mat - Q_mat)) ** 2
+    elif cfg.bkg_rel_syst > 0.0:
+        B2_mat = B2_mat + (cfg.bkg_rel_syst * B_mat) ** 2
     valid = tri & (B_mat >= cfg.min_bkg_weight) & (S_mat > cfg.min_signal_weight)
     if ctx.abcd and ctx.min_control > 0.0:
         pN = np.r_[0.0, np.cumsum(h["cw"])]
@@ -1195,10 +1206,15 @@ def bin_stats(ctx, lo, hi):
         sB_z = float(np.sqrt(mc_var + floor + abcd_var))
         c = ev.control
         cm = box_mask(c["axes"], lo, hi)
+        if ctx.cfg.bkg_rel_syst > 0.0:
+            sB_z = float(np.sqrt(sB_z ** 2 + (ctx.cfg.bkg_rel_syst * (B - float(ev.q[m].sum()))) ** 2))
         out.update({"QCD": float(ev.q[m].sum()), "sigma_abcd": abcd_var ** 0.5, "sigma_mc_nonqcd": mc_var ** 0.5,
                     "control_count": c_count,
                     "control_count_per_window": [float(c["w"][cm & (c["win"] == k)].sum())
                                                  for k in range(len(ctx.cfg.abcd.windows))]})
+    elif ctx.cfg.bkg_rel_syst > 0.0:
+        sB_z = float(np.sqrt(sB_z ** 2 + (ctx.cfg.bkg_rel_syst * B) ** 2))
+    out["bkg_rel_syst"] = ctx.cfg.bkg_rel_syst
     out["sigma_B"] = sB_z
     out["significance"], out["significance_error"] = asimov_z_with_error(S, B, sS, sB_z)
     out["backgrounds"] = {ctx.class_names[c]: float(ev.w[m & (ev.y == c)].sum()) for c in ctx.background_classes}
@@ -1225,10 +1241,13 @@ def _bin_stats_exact(ctx, lo, hi, m):
         nwin = len(ctx.cfg.abcd.windows)
         c_vars = [fs(c["var_raw"][cm & (c["win"] == k)]) for k in range(nwin)]
         abcd_var = float(abcd_qcd_variance(ctx.tf, c_vars, qcd)) + ctx.nc2 * qcd * qcd
-        sB_z = math.sqrt(mc_var + floor + abcd_var)
+        sB_z = math.sqrt(mc_var + floor + abcd_var + (ctx.cfg.bkg_rel_syst * (B - qcd)) ** 2)
         out.update({"QCD": qcd, "sigma_abcd": abcd_var ** 0.5, "sigma_mc_nonqcd": mc_var ** 0.5,
                     "control_count": fs(c["w_raw"][cm]),
                     "control_count_per_window": [fs(c["w_raw"][cm & (c["win"] == k)]) for k in range(nwin)]})
+    else:
+        sB_z = math.sqrt(sB_z ** 2 + (ctx.cfg.bkg_rel_syst * B) ** 2)
+    out["bkg_rel_syst"] = ctx.cfg.bkg_rel_syst
     out["sigma_B"] = sB_z
     out["significance"], out["significance_error"] = asimov_z_with_error(S, B, sS, sB_z, stable=True)
     out["backgrounds"] = {ctx.class_names[c]: fs(w[m & (ev.y == c)]) for c in ctx.background_classes}
