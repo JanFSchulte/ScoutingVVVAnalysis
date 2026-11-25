@@ -27,7 +27,7 @@
 #   h  histogram pass with the v2 models and SRs (jet variations, pileup, theory, toppt) of all MC, one pickle per
 #      sample; data_2024 into its own directory; make_syst_yields (six combine.C files + toppt_syst_yields.json);
 #      estimate_qcd.py --hists (Asimov inputs at 255.8 fb^-1; and with --data-skim-dir, MC at the data lumi) ~3 days
-#   i  combine fits: scripts/fitcheck_massfit.py configs/fitcheck/baseline_v2.json (combine.C, all nuisances but
+#   i  combine fits: scripts/fitcheck_massfit.py configs/fitcheck/$TAG.json (combine.C, all nuisances but
 #      toppt, which combine.C does not know), then the Python datacard writer on the same combine.json plus
 #      toppt_syst_json (scripts/write_datacards.py --run)                                         ~1-2 h
 #
@@ -41,7 +41,11 @@ U=${NB_USER:-$USER}
 V=${VVV_WORK:-/work/users/$U/vvv}
 DEP=${VVV_DEPOT:-/depot/cms/users/$U/VVV}
 LEGACY=${VVV_LEGACY:-$REPO/../CMSSW_16_1_0_pre4/src/ScoutingVVVTools}
-LOG=$V/logs/production_v2; mkdir -p $LOG
+# TAG (default baseline_v2) names the outputs of steps g-i (final SRs, histograms, syst, QCD inputs, fits, log),
+# e.g. TAG=baseline_v2_relsyst STEPS="h i" for SRs re-optimised elsewhere ($V/sr/$TAG), with
+# configs/fitcheck/$TAG.json; training, models and skims are shared.
+TAG=${TAG:-baseline_v2}
+LOG=$V/logs/production_${TAG#baseline_}; mkdir -p $LOG
 export X509_USER_PROXY=/work/users/$U/x509up OMP_NUM_THREADS=${OMP_NUM_THREADS:-8}
 GPY=/work/pixi/global/.pixi/envs/default/bin/python
 
@@ -50,9 +54,9 @@ M=$V/models/baseline_v2                      # = output_dir of $TCFG
 ST=$V/stage                                  # staging of the skims on /work (drained to /depot)
 SR0=$V/sr/baseline_v2_it0                    # step f: SRs with the baseline SR configs
 SRC=$V/sr/baseline_v2_configs                # step g: SR configs with the v2 reference TFs
-SR=$V/sr/baseline_v2                         # final SRs
-H=$V/hists/baseline_v2_syst; HD=$V/hists/baseline_v2_data
-SYST=$V/syst/baseline_v2; Q=$V/qcd_est
+SR=$V/sr/$TAG                                # final SRs
+H=$V/hists/${TAG}_syst; HD=$V/hists/${TAG}_data
+SYST=$V/syst/$TAG; Q=$V/qcd_est
 CATS="boosted3 boosted2_resolved boosted2_unresolved boosted2_leptonic_1lep boosted2_leptonic_2lep"
 ABCD="boosted3 boosted2_resolved boosted2_unresolved"
 TTBAR="ttbar_had ttbar_semilep ttbar_2l2nu"
@@ -293,13 +297,13 @@ if want h; then
     point=$(python3 -c "import json;print(json.load(open('configs/signal_regions/$c.json'))['legacy_point'])")
     QE=$LEGACY/selections/BDT/study_boosted3/sr_granularity/$point/qcd_est.json
     # Asimov inputs (MC at 255.8 fb^-1), for the expected fits of step i
-    [ -f $Q/baseline_v2_hists/$c/qcd_abcd_yields.root ] || pixi run python scripts/estimate_qcd.py $QE --hists $H \
+    [ -f $Q/${TAG}_hists/$c/qcd_abcd_yields.root ] || pixi run python scripts/estimate_qcd.py $QE --hists $H \
         --training-config $TCFG --category $c --signal-region-csv $SR/$c/signal_region.csv \
-        --output-dir $Q/baseline_v2_hists/$c --plots > $LOG/h_qcd_$c.log 2>&1 || die "estimate_qcd $c failed"
+        --output-dir $Q/${TAG}_hists/$c --plots > $LOG/h_qcd_$c.log 2>&1 || die "estimate_qcd $c failed"
     # with the blinded data (MC at the data luminosity, the estimate_qcd default with data)
-    [ -z "$DATA" ] || [ -f $Q/baseline_v2_hists_data/$c/qcd_abcd_yields.root ] || pixi run python scripts/estimate_qcd.py $QE --hists $H \
+    [ -z "$DATA" ] || [ -f $Q/${TAG}_hists_data/$c/qcd_abcd_yields.root ] || pixi run python scripts/estimate_qcd.py $QE --hists $H \
         --data-skim-dir $DEP/skims_data_v2 --training-config $TCFG --category $c \
-        --signal-region-csv $SR/$c/signal_region.csv --output-dir $Q/baseline_v2_hists_data/$c --plots \
+        --signal-region-csv $SR/$c/signal_region.csv --output-dir $Q/${TAG}_hists_data/$c --plots \
         > $LOG/h_qcd_data_$c.log 2>&1 || die "estimate_qcd --data-skim-dir $c failed"
     log "qcd $c done"
   done
@@ -309,12 +313,12 @@ fi
 # ---------------------------------------------------------------- i: combine fits
 if want i; then
   [ -f $LOG/h.done ] || die "step h first"
-  F=$V/fit/baseline_v2
-  pixi run python scripts/fitcheck_massfit.py configs/fitcheck/baseline_v2.json --out $F \
+  F=$V/fit/$TAG
+  pixi run python scripts/fitcheck_massfit.py configs/fitcheck/$TAG.json --out $F \
       --steps build,combine,summary > $LOG/i_fitcheck.log 2>&1 || die "fitcheck failed"
   # + toppt: the combine.C configs of the "all" setup with toppt_syst_json, through the Python datacard writer
-  for d in $F/runs/baseline_v2/all/*/; do
-    scope=$(basename $d); out=$V/fit/baseline_v2_toppt/$scope; mkdir -p $out
+  for d in $F/runs/$TAG/all/*/; do
+    scope=$(basename $d); out=$V/fit/${TAG}_toppt/$scope; mkdir -p $out
     [ -f $out/summary.json ] && continue
     python3 - $d/combine.json $out/combine.json $SYST/toppt_syst_yields.json <<'PY'
 import json, sys
@@ -327,7 +331,7 @@ PY
     pixi run python scripts/write_datacards.py $out/combine.json --run --jobs 4 > $out.log 2>&1 || log "FAILED toppt fit $scope"
   done
   cat $F/summary.md
-  for s in $V/fit/baseline_v2_toppt/*/summary.json; do log "toppt $(dirname $s | xargs basename): see $s"; done
+  for s in $V/fit/${TAG}_toppt/*/summary.json; do log "toppt $(dirname $s | xargs basename): see $s"; done
   done_step i
 fi
 log "exit 0 (steps: $STEPS)"
