@@ -99,7 +99,7 @@ class JetVetoMap:
     Run 3 prescription: reject the event if any AK4 jet with fully corrected pT above
     jet_veto_min_pt, passing the scouting TightLeptonVeto jet ID (jet_veto_jet_id) and with
     (chEmEF + neEmEF) below jet_veto_max_em_fraction lies in a vetoed (eta, phi) bin (map value > 0),
-    for data and MC alike; with jet_veto_muon_dr, jets with a muon within that dR are not used. Evaluated per jet configuration, since the pT threshold
+    for data and MC alike (no muon-overlap exclusion in Run 3: the TightLeptonVeto ID replaces it). Evaluated per jet configuration, since the pT threshold
     sees the jet variations.
     """
 
@@ -107,18 +107,11 @@ class JetVetoMap:
         self.cfg = cfg
         self.map = correctionlib.CorrectionSet.from_file(str(cfg.jet_veto_file))[cfg.jet_veto_map]
 
-    def __call__(self, ak4, muons):
+    def __call__(self, ak4):
         c = self.cfg
         em = ak4.chEmEF + ak4.neEmEF
         jet_id = scouting_jet_id(ak4, replace(c.objects, jet_id=c.jet_veto_jet_id))
-        no_muon = True
-        if c.jet_veto_muon_dr is not None:
-            pairs = ak.cartesian([ak.zip({"eta": ak4.eta, "phi": ak4.phi}),
-                                  ak.zip({"eta": muons.eta, "phi": muons.phi})], axis=1, nested=True)
-            dphi = (pairs["0"].phi - pairs["1"].phi + np.pi) % (2 * np.pi) - np.pi
-            min_dr = ak.fill_none(ak.min(np.hypot(pairs["0"].eta - pairs["1"].eta, dphi), axis=2), np.inf)
-            no_muon = min_dr > c.jet_veto_muon_dr
-        jets = ak4[(ak4.pt > c.jet_veto_min_pt) & jet_id & (em < c.jet_veto_max_em_fraction) & no_muon]
+        jets = ak4[(ak4.pt > c.jet_veto_min_pt) & jet_id & (em < c.jet_veto_max_em_fraction)]
         eta = ak.to_numpy(ak.flatten(jets.eta)).astype(np.float64)
         phi = ak.to_numpy(ak.flatten(jets.phi)).astype(np.float64)
         inputs = {"type": c.jet_veto_type, "eta": eta, "phi": phi}
@@ -162,7 +155,7 @@ class EventSelection:
             obj = build_objects(ak4_c, ak8_c, identified, self.cfg.objects)
             obj["met_pt"] = k["met_pt"]
             obj["met_phi"] = k["met_phi"]
-            obj["jet_veto"] = self.jet_veto(ak4_c, muons)
+            obj["jet_veto"] = self.jet_veto(ak4_c)
             kept = ~obj["jet_veto"]
             cats = categories(obj, self.cfg.objects)
             obj["categories"] = {c: m & kept & (triggered[c] if apply_triggers else True) for c, m in cats.items()}

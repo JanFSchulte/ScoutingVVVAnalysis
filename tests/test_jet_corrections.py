@@ -151,23 +151,7 @@ def test_jet_veto_map():
         _jets(pt=[20.0], eta=[eta], phi=[phi], neHEF=[0.995]),
         _jets(pt=[20.0], eta=[eta0], phi=[phi0]),
     ])
-    from coffea.nanoevents.methods import candidate
-
-    def muons(rows):
-        return ak.zip({"pt": [[30.0 for _ in r] for r in rows], "eta": [[x[0] for x in r] for r in rows],
-                       "phi": [[x[1] for x in r] for r in rows], "mass": [[0.1 for _ in r] for r in rows],
-                       "charge": [[1 for _ in r] for r in rows]},
-                      with_name="PtEtaPhiMCandidate", behavior=candidate.behavior)
-
-    no_mu = muons([[], [], [], []])
-    near = muons([[(eta, phi + 0.1)], [], [], []])
-    assert veto(events, no_mu).tolist() == [True, False, False, False]
-    assert veto(events, near).tolist() == [True, False, False, False]  # no muon overlap by default
-    # optional: a muon within jet_veto_muon_dr of the vetoed jet removes it from the veto; one farther does not
-    from dataclasses import replace
-    veto_mu = JetVetoMap(replace(DEFAULT, jet_veto_muon_dr=0.2))
-    assert veto_mu(events, near).tolist() == [False, False, False, False]
-    assert veto_mu(events, muons([[(eta, phi + 0.5)], [], [], []])).tolist() == [True, False, False, False]
+    assert veto(events).tolist() == [True, False, False, False]
 
 
 def test_prepare_end_to_end(corrector):

@@ -238,7 +238,7 @@ class TtbarCRSelection:
             ak4_c, ak8_c, k = corrected_collections(self.corrector, state, ak4, ak8, name)
             obj = cr_objects(ak4_c, ak8_c, muons, self.cfg)
             obj["met_pt"], obj["met_phi"] = k["met_pt"], k["met_phi"]
-            obj["jet_veto"] = self.jet_veto(ak4_c, muons)
+            obj["jet_veto"] = self.jet_veto(ak4_c)
             out[name] = obj
         return out, {"rho_ok": state.rho_ok}
 

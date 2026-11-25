@@ -198,7 +198,7 @@ class OverlapProcessor(processor.ProcessorABC):
                 ak8_c = ak.with_field(ak8_c, k[f"ak8_{f}"], f)
             if add_back:
                 obj = build_objects(ak4_c, ak8_c, ident, cfg.objects)
-                kept = ~sel.jet_veto(ak4_c, muons)
+                kept = ~sel.jet_veto(ak4_c)
                 cats = categories(obj, cfg.objects)
                 out[f"cat_{sub}"] = category_index({c: ak.to_numpy(m) & kept & triggered[c]
                                                     for c, m in cats.items()}).astype(np.int8)
@@ -210,7 +210,7 @@ class OverlapProcessor(processor.ProcessorABC):
                 out[f"nsubmatched_nosub_{sub}"] = np.bincount(e4, weights=subj & matched_nosub, minlength=len(events))
                 continue
             obj = build_objects(ak4_c, ak8_c, ident, cfg.objects)
-            kept = ~sel.jet_veto(ak4_c, muons)
+            kept = ~sel.jet_veto(ak4_c)
             prios = ("jet", "jet_st", "lep", *MIXED, "sub_veto90e") if sub == "sub" else ("jet", "lep")
             for prio in prios:
                 o = dict(obj)

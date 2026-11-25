@@ -177,15 +177,14 @@ class AnalysisConfig:
     # Jet veto map (JERC, Run 3, mandatory): the event is rejected if any AK4 jet with corrected pT above
     # jet_veto_min_pt, passing the TightLeptonVeto jet ID (the scouting version, jet_veto_jet_id; checked
     # against the JMAR scouting table, 2026-11-24) and with (chEmEF + neEmEF) below jet_veto_max_em_fraction
-    # lies in a vetoed (eta, phi) bin. Data and MC alike. jet_veto_muon_dr (None: off) would also drop jets
-    # with a muon (ScoutingMuonVtx) within that dR.
+    # lies in a vetoed (eta, phi) bin. Data and MC alike. (The Run 2 muon-overlap exclusion is replaced by
+    # the TightLeptonVeto jet ID in Run 3.)
     jet_veto_file: Path = JME_2024 / "jetvetomaps.json.gz"
     jet_veto_map: str = "Summer24Prompt24_RunBCDEFGHI_V1"
     jet_veto_type: str = "jetvetomap"
     jet_veto_min_pt: float = 15.0
     jet_veto_max_em_fraction: float = 0.9
     jet_veto_jet_id: str = "ScoutingPFJetRecluster_TightLeptonVeto"
-    jet_veto_muon_dr: float | None = None
     jet_variations: tuple[str, ...] = (
         "jes_up",
         "jes_down",

@@ -446,7 +446,8 @@ following changes are deliberate and make the port differ from legacy.
   Mandatory in Run 3 (JERC). An event is rejected if any AK4 jet with corrected pT > 15 GeV, passing
   the TightLeptonVeto jet ID in its scouting version (`ScoutingPFJetRecluster_TightLeptonVeto`, checked cut by cut
   against the JMAR scouting table; beyond |eta| 3.0 the payload keeps the 2.7-3.0 criteria) and with
-  chEmEF + neEmEF < 0.9 lies in a vetoed (eta, phi) bin (optional muon overlap: `jet_veto_muon_dr`, off);
+  chEmEF + neEmEF < 0.9 lies in a vetoed (eta, phi) bin (no muon-overlap exclusion: in Run 3 the
+  TightLeptonVeto ID replaces it);
   per jet configuration, for data and MC,
   in the analysis categories and the ttbar CR. The cutflows of `vvv run`, `vvv ttbar-cr` and
   `vvv trigger-efficiency` record `jet_veto_rejected`. The stored AK4 jets have raw pT >= ~20 GeV
