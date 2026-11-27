@@ -27,5 +27,7 @@
   "qcd_ht200to400"
  ],
  "tie_break": "deterministic",
- "legacy_point": "kfold_finedecor_jec_powheg_1lep_massfit_mcqcd/n4_minb0"
+ "legacy_point": "kfold_finedecor_jec_powheg_1lep_massfit_mcqcd/n4_minb0",
+ "bkg_rel_syst": 0.15,
+ "bkg_rel_syst_note": "relative background systematic in the SR significance (2026-11-27): the average relative background systematic per SR of the baseline_v2 cards (1lep 0.167 -> 0.15 by decision, 2lep 0.183 -> 0.18); the hadronic categories have none, the data-driven QCD plays that role"
 }
