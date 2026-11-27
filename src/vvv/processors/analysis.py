@@ -4,8 +4,9 @@ classifier, signal regions and histograms in one pass over NanoEvents.
 Per chunk and jet configuration (nominal + the eight jet variations for MC),
 for every category:
 
-- skim (optional): the category's variables, weights and weight-variation
-  ratios are written to Parquet (<skim_dir>/<dataset>/<category>/<config>/),
+- skim (optional): the category's variables, weights, weight-variation ratios and the
+  decisions of the configured trigger paths are written to Parquet
+  (<skim_dir>/<dataset>/<category>/<config>/),
   the training input and the replacement of the legacy converted trees; with skim_cut
   only the events that can reach a mass-fit histogram are written (the data skims), and
   for categories with a model, their out-of-fold class probabilities proba_<class> (the
@@ -36,7 +37,7 @@ from vvv.background.qcd_massfit import box_mask
 from vvv.config import AnalysisConfig
 from vvv.ml.inference import CLASSES, CategoryModel, region_index, threshold_mask
 from vvv.objects import CATEGORIES
-from vvv.selection import EventSelection, preselection
+from vvv.selection import EventSelection, preselection, trigger_columns
 from vvv.variables import category_variables, passthrough
 from vvv.weights import N_ALPHAS, N_PDF, N_PS, N_SCALE, SampleWeights
 
@@ -111,6 +112,8 @@ class AnalysisProcessor(processor.ProcessorABC):
         blind_window=(50.0, 150.0),
         smooth_factors=(2.0,),
         top_pt="sqrt_product",
+        lepton_priorities=(),
+        skim_categories=None,
     ):
         """
         samples: {name: Sample}; metadata: {name: metadata record} (MC);
@@ -119,7 +122,10 @@ class AnalysisProcessor(processor.ProcessorABC):
         skim_cut: {category: thresholds}: skim only events passing the thresholds other than
         the mass-fit branch, with the mass-fit branch inside the mass axis (what _fill keeps);
         smooth_factors: SR-box loosening factors of the mass_smooth histogram (legacy default 2);
-        top_pt: top-pT reweighting of the ttbar samples, "sqrt_product" (default), "product" or None.
+        top_pt: top-pT reweighting of the ttbar samples, "sqrt_product" (default), "product" or None;
+        lepton_priorities: further lepton priorities (ObjectConfig.lepton_priority), each skimmed as the
+        configuration nominal_lep<priority> next to nominal (EventSelection);
+        skim_categories: skim only these categories (default: all).
         """
         self.cfg = cfg
         self.samples = samples
@@ -139,6 +145,8 @@ class AnalysisProcessor(processor.ProcessorABC):
         self.blind_window = blind_window
         self.smooth_factors = tuple(float(f) for f in smooth_factors)
         self.top_pt = None if top_pt in (None, "none") else top_pt
+        self.lepton_priorities = tuple(lepton_priorities)
+        self.skim_categories = set(skim_categories) if skim_categories else None
         self._selection = None
         self._models = None
 
@@ -185,25 +193,33 @@ class AnalysisProcessor(processor.ProcessorABC):
         # Jet variations matter only for histograms (or explicitly skimmed variations).
         vary = sample.is_mc and self.jet_variations and (bool(self.model_dirs) or self.skim_variations)
         configurations = ("nominal",) + (self.cfg.jet_variations if vary else ())
-        selected, info = self.selection(events, sample.is_mc, configurations)
+        selected, info = self.selection(events, sample.is_mc, configurations, lepton_priorities=self.lepton_priorities)
         out["rho_failures"][dataset] = int((~info["rho_ok"]).sum())
         out["rho_consensus"][dataset] = int(info["n_rho_consensus"])
         event_number = ak.to_numpy(events.event)
-        ids = passthrough(events, sample.is_mc)
+        ids = {**passthrough(events, sample.is_mc), **trigger_columns(events, self.cfg)}
         chunk_id = _chunk_id(events.metadata)
 
         for config_name, obj in selected.items():
+            if config_name == "nominal":
+                out["cutflow"][dataset]["jet_veto_rejected"] = int(obj["jet_veto"].sum())
+            lepton_variant = config_name.startswith("nominal_lep")
             for category in CATEGORIES:
                 mask = ak.to_numpy(obj["categories"][category])
                 if config_name == "nominal":
                     out["cutflow"][dataset][category] = int(mask.sum())
+                elif lepton_variant:
+                    out["cutflow"][dataset][f"{category}@{config_name}"] = int(mask.sum())
                 if not mask.any():
                     continue
                 columns = {
                     k: ak.to_numpy(v)[mask] for k, v in category_variables(obj, category, self.cfg.objects).items()
                 }
                 w = w_nominal[mask]
-                if self.skim_dir is not None and (config_name == "nominal" or self.skim_variations):
+                skim_this = config_name == "nominal" or lepton_variant or self.skim_variations
+                if self.skim_categories is not None and category not in self.skim_categories:
+                    skim_this = False
+                if self.skim_dir is not None and skim_this:
                     prescale = int(self.skim_prescale.get(dataset, {}).get(category, 1))
                     keep = _prescale_mask(event_number[mask], prescale)
                     if category in self.skim_cut:
@@ -211,7 +227,7 @@ class AnalysisProcessor(processor.ProcessorABC):
                         if config_name == "nominal":
                             out["cutflow"][dataset][f"{category}_skim"] = int(keep.sum())
                     variations = {}
-                    if config_name == "nominal":
+                    if config_name == "nominal" or lepton_variant:
                         variations = {k: v[mask][keep] for k, v in w_variations.items()
                                       if self.skim_theory or k not in THEORY_SETS}
                     skim = {k: v[keep] for k, v in {**{k: v[mask] for k, v in ids.items()}, **columns}.items()}

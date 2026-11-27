@@ -30,14 +30,15 @@ sys.path.insert(0, str(REPO / "scripts"))
 from top_region_scan import qcd_est_config  # noqa: E402
 from vvv.background.qcd_massfit import assign_regions, load_sr_boxes, mass_bin  # noqa: E402
 from vvv.background.skims import SkimSetup  # noqa: E402
-from vvv.paths import environment  # noqa: E402
-from vvv.validation.blinding import assert_blinded  # noqa: E402
+from vvv.paths import environment, load_config  # noqa: E402
+from vvv.validation.blinding import assert_blinded, blind_window  # noqa: E402
 
 JMS_NOW = 1.049 / 1.071
 
 
 def events(category, args):
     csv = args.sr_dir / category / "signal_region.csv"
+    window = blind_window(load_config(args.training_config), category)
     setup = SkimSetup(qcd_est_config(category), args.training_config, category, args.skim_dir, csv, args.out,
                       data_skim_dir=args.data_skim_dir, control_regions=[f"Top>={args.cut}"])
     cls = setup.class_names
@@ -61,7 +62,7 @@ def events(category, args):
     data = []
     for ev in setup._read(setup.data_skim_dir, setup.data_sample, weight=False, per_file=True):
         m = sel(ev)
-        assert_blinded(assign_regions(ev["proba"], boxes, cls)[m], ev["mass"][m])
+        assert_blinded(assign_regions(ev["proba"], boxes, cls)[m], ev["mass"][m], window)
         data.append(ev["mass"][m])
     return setup.massfit.edges, mc, np.concatenate(data)
 

@@ -14,7 +14,9 @@ the config supplies only the massfit settings and exclude_samples; --training-co
 --category the classes and the msoftdrop_1 window, --signal-region-csv the SR boxes, --output-dir
 the output; --data-skim-dir adds data, which needs proba_<class> columns). With data (--data-skim-dir,
 or data_2024 in the --hists histograms) the MC is normalised to the data's luminosity (data/samples.yaml,
-54.2 fb^-1 for data_2024), as a fit to data needs; --lumi sets another luminosity.
+54.2 fb^-1 for data_2024), as a fit to data needs; --lumi sets another luminosity. The luminosities of
+the MC and of the data are recorded in massfit/settings (mc_lumi, data_lumi) and in the summary; the
+datacard writer requires them to agree for a fit to data.
 
 --control-region SEL (with --skim-dir, repeatable) makes the pass regions score selections instead of the
 SR boxes, e.g. --control-region 'Top>=0.95' for the top-enriched region of the top normalisation
@@ -153,11 +155,12 @@ def main():
             f"qcd_predict={result['bundles']['qcd_predict']['yield'][i]:.6g}")
     out_dir.mkdir(parents=True, exist_ok=True)
     csv_hash = setup.region_hash() if args.skim_dir else sr_csv_hash(setup.signal_region_csv)
-    write_root(out_dir / setup.root_file_name, result, csv_hash, log=log)
+    write_root(out_dir / setup.root_file_name, result, csv_hash, setup.lumi, setup.data_lumi, log=log)
     if args.plots and result["tf"] is not None:
         plot(result, out_dir, setup.branch)
     report = summary(result)
     report.update({"config": str(args.config), "tree": setup.tree, "bdt_root": str(setup.bdt_root), "lumi": setup.lumi,
+                   "data_lumi": setup.data_lumi,
                    "signal_region_csv": str(setup.signal_region_csv), "load_seconds": t_load,
                    **({"control_regions": setup.control_region_names} if getattr(setup, "control_regions", None)
                       else {}),

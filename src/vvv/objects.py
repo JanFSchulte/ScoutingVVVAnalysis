@@ -5,7 +5,10 @@ selections/convert/selection.json. Collection names in comments are the legacy
 ones (ak8, ak8_sel2, ak4_resolved_c2, lep_veto_c3, ...).
 """
 
+import functools
+
 import awkward as ak
+import correctionlib
 import numpy as np
 
 from vvv.config import W_MASS, Z_MASS, ObjectConfig
@@ -87,15 +90,38 @@ def value_at(array, index, default):
     return ak.fill_none(padded[:, index], default)
 
 
+@functools.lru_cache(maxsize=None)
+def _correction(path, name):
+    return correctionlib.CorrectionSet.from_file(str(path))[name]
+
+
+def scouting_jet_id(jets, cfg: ObjectConfig):
+    """The official 2024 scouting jet ID (cfg.jet_id) of ScoutingPFJetRecluster jets.
+
+    The correctionlib inputs are the stored energy fractions (defined with the raw jet energy) and
+    the PF multiplicities: charged = charged hadrons + electrons + muons, neutral = neutral hadrons
+    + photons + HF hadrons + HF EM, multiplicity = charged + neutral (= nConstituents).
+    """
+    corr = _correction(cfg.jet_id_file, cfg.jet_id)
+    counts = ak.num(jets)
+
+    def flat(values, dtype=np.float64):
+        return ak.to_numpy(ak.flatten(values)).astype(dtype)
+
+    charged = flat(jets.chHadMultiplicity, np.int64) + flat(jets.elMultiplicity, np.int64) + flat(jets.muMultiplicity, np.int64)
+    neutral = (flat(jets.neHadMultiplicity, np.int64) + flat(jets.phMultiplicity, np.int64)
+               + flat(jets.hfHadMultiplicity, np.int64) + flat(jets.hfEMMultiplicity, np.int64))
+    inputs = {
+        "eta": flat(jets.eta), "chHEF": flat(jets.chHEF), "neHEF": flat(jets.neHEF), "chEmEF": flat(jets.chEmEF),
+        "neEmEF": flat(jets.neEmEF), "muEF": flat(jets.muEF),
+        "chMultiplicity": charged, "neMultiplicity": neutral, "multiplicity": charged + neutral,
+    }
+    passed = corr.evaluate(*(inputs[i.name] for i in corr.inputs)) > 0.5
+    return ak.unflatten(passed, counts)
+
+
 def ak4_jet_id(jets, cfg: ObjectConfig):
-    return (
-        kinematic_mask(jets, cfg.ak4_min_pt, cfg.ak4_max_abs_eta)
-        & (jets.nConstituents > 1)
-        & (jets.neHEF < 0.99)
-        & (jets.neEmEF < 0.90)
-        & (jets.chHadMultiplicity > 0)
-        & (jets.muEF < 0.80)
-    )
+    return kinematic_mask(jets, cfg.ak4_min_pt, cfg.ak4_max_abs_eta) & scouting_jet_id(jets, cfg)
 
 
 def electron_veto_id(ele, cfg: ObjectConfig):
@@ -135,6 +161,39 @@ def muon_veto_id(mu, cfg: ObjectConfig):
     )
 
 
+TIGHT_VARIABLES = {
+    "abs_dEtaIn": lambda o: abs(o.dEtaIn),
+    "abs_dPhiIn": lambda o: abs(o.dPhiIn),
+    "abs_ooEMOop": lambda o: abs(o.ooEMOop),
+    "hOverE": lambda o: o.hOverE,
+    "missingHits": lambda o: o.missingHits,
+    "sigmaIetaIeta": lambda o: o.sigmaIetaIeta,
+    "trackIso_rel": lambda o: o.trackIso / o.pt,
+    "ecalIso_rel": lambda o: o.ecalIso / o.pt,
+    "hcalIso_rel": lambda o: o.hcalIso / o.pt,
+    "abs_dxy": lambda o: abs(o.trk_dxy),
+}
+
+
+def _pass_cuts(objs, cuts):
+    """Every (variable, maximum) cut; a non-finite value passes (as in scripts/lepton_id_tune.py)."""
+    keep = ak.ones_like(objs.pt, dtype=bool)
+    for name, cut in cuts:
+        v = TIGHT_VARIABLES[name](objs)
+        keep = keep & ~((abs(v) < np.inf) & (v > cut))
+    return keep
+
+
+def electron_tight_id(ele, cfg: ObjectConfig):
+    """Tight electron ID on top of the veto ID (barrel |eta| < 1.479 and endcap cuts)."""
+    return ak.where(abs(ele.eta) < 1.479, _pass_cuts(ele, cfg.ele_tight_barrel), _pass_cuts(ele, cfg.ele_tight_endcap))
+
+
+def muon_tight_id(mu, cfg: ObjectConfig):
+    """Tight muon ID on top of the veto ID."""
+    return _pass_cuts(mu, cfg.mu_tight)
+
+
 def _lepton_charge(charge, is_electron, cfg: ObjectConfig):
     """Charge as legacy pairs it (see ObjectConfig.legacy_electron_charge)."""
     charge = ak.values_astype(charge, np.int64)
@@ -152,20 +211,20 @@ def _opposite_sign(q1, q2, cfg: ObjectConfig):
     return (q1 * q2) < 0
 
 
-def leptons(electrons, muons, clean_against, cfg: ObjectConfig):
-    """Veto leptons (pT-sorted, massless) cleaned against the given AK8 jets."""
-    ele = electrons[
-        kinematic_mask(electrons, cfg.ele_min_pt, cfg.ele_max_abs_eta)
-        & (min_delta_r(electrons, clean_against) > cfg.clean_dr)
-    ]
-    mu = muons[
-        kinematic_mask(muons, cfg.mu_min_pt, cfg.mu_max_abs_eta)
-        & (min_delta_r(muons, clean_against) > cfg.clean_dr)
-    ]
+def identified_leptons(electrons, muons, cfg: ObjectConfig):
+    """Veto-ID and isolated leptons (pT-sorted, massless), before any cleaning against jets; the field
+    tight marks those passing the tight ID too (electron_tight_id, muon_tight_id).
+
+    These are the prompt leptons subtracted from the jets (corrections.jets.subtract_leptons)
+    and, after cleaning against the V-candidate AK8 jets (leptons), the analysis leptons.
+    """
+    ele = electrons[kinematic_mask(electrons, cfg.ele_min_pt, cfg.ele_max_abs_eta)]
+    mu = muons[kinematic_mask(muons, cfg.mu_min_pt, cfg.mu_max_abs_eta)]
     ele = ele[electron_veto_id(ele, cfg)]
     mu = mu[muon_veto_id(mu, cfg)]
 
     def record(objs, is_electron):
+        tight = electron_tight_id(objs, cfg) if is_electron else muon_tight_id(objs, cfg)
         return ak.zip(
             {
                 "pt": objs.pt,
@@ -176,6 +235,7 @@ def leptons(electrons, muons, clean_against, cfg: ObjectConfig):
                 "is_electron": ak.full_like(objs.pt, is_electron, dtype=bool),
                 "ecalIso": objs.ecalIso,
                 "hcalIso": objs.hcalIso,
+                "tight": tight,
             },
             with_name="PtEtaPhiMCandidate",
             behavior=objs.behavior,
@@ -183,6 +243,20 @@ def leptons(electrons, muons, clean_against, cfg: ObjectConfig):
 
     merged = ak.concatenate([record(ele, True), record(mu, False)], axis=1)
     return sort_by_pt(merged)
+
+
+def leptons(identified, clean_against, cfg: ObjectConfig):
+    """The analysis leptons. Jet priority (lepton_priority "jet"): the identified leptons with deltaR >
+    clean_dr to every jet of clean_against (a lepton inside a V-candidate AK8 jet is not an analysis lepton).
+    "mixed": the tight leptons above tight_min_pt always, the others with the jet priority."""
+    if cfg.lepton_priority == "jet":
+        return identified[min_delta_r(identified, clean_against) > cfg.clean_dr]
+    if cfg.lepton_priority != "mixed":
+        raise ValueError(f"lepton_priority must be 'jet' or 'mixed', got {cfg.lepton_priority!r}")
+    first = identified.tight & (identified.pt > cfg.tight_min_pt)
+    rest = identified[~first]
+    rest = rest[min_delta_r(rest, clean_against) > cfg.clean_dr]
+    return sort_by_pt(ak.concatenate([identified[first], rest], axis=1))
 
 
 def best_sfos_pair(leps, cfg: ObjectConfig):
@@ -199,8 +273,9 @@ def best_sfos_pair(leps, cfg: ObjectConfig):
     return ~ak.is_none(chosen), chosen
 
 
-def build_objects(ak4_in, ak8_in, electrons, muons, cfg: ObjectConfig):
-    """All analysis objects from corrected AK4/AK8 jets and raw leptons."""
+def build_objects(ak4_in, ak8_in, identified, cfg: ObjectConfig):
+    """All analysis objects from corrected (lepton-subtracted) AK4/AK8 jets and the identified
+    leptons (identified_leptons)."""
     ak8 = sort_by_pt(ak8_in)
     ak8 = ak8[kinematic_mask(ak8, cfg.ak8_min_pt, cfg.ak8_max_abs_eta)]
     ak4_nocuts = sort_by_pt(ak4_in)
@@ -236,9 +311,9 @@ def build_objects(ak4_in, ak8_in, electrons, muons, cfg: ObjectConfig):
         "ak4_dR0p4_c2": cleaned(ak8_sel2, cfg.clean_dr_loose),
         "ak4_c3": cleaned(ak8_sel3, cfg.clean_dr),
         "ak4_dR0p4_c3": cleaned(ak8_sel3, cfg.clean_dr_loose),
-        "lep_veto": leptons(electrons, muons, ak8, cfg),
-        "lep_veto_c2": leptons(electrons, muons, ak8_sel2, cfg),
-        "lep_veto_c3": leptons(electrons, muons, ak8_sel3, cfg),
+        "lep_veto": leptons(identified, ak8, cfg),
+        "lep_veto_c2": leptons(identified, ak8_sel2, cfg),
+        "lep_veto_c3": leptons(identified, ak8_sel3, cfg),
         "min_score3": min_score3,
     }
 
