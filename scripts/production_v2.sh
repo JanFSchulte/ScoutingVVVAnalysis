@@ -41,19 +41,21 @@ U=${NB_USER:-$USER}
 V=${VVV_WORK:-/work/users/$U/vvv}
 DEP=${VVV_DEPOT:-/depot/cms/users/$U/VVV}
 LEGACY=${VVV_LEGACY:-$REPO/../CMSSW_16_1_0_pre4/src/ScoutingVVVTools}
-# TAG (default baseline_v2) names the outputs of steps g-i (final SRs, histograms, syst, QCD inputs, fits, log),
+# VER (default v2) names the skims, models and SR configs of steps b-g (configs/training/baseline_$VER.json);
+# TAG (default baseline_$VER) names the outputs of steps g-i (final SRs, histograms, syst, QCD inputs, fits, log),
 # e.g. TAG=baseline_v2_relsyst STEPS="h i" for SRs re-optimised elsewhere ($V/sr/$TAG), with
 # configs/fitcheck/$TAG.json; training, models and skims are shared.
-TAG=${TAG:-baseline_v2}
+VER=${VER:-v2}                               # production version: skims, models, SR configs, log
+TAG=${TAG:-baseline_$VER}
 LOG=$V/logs/production_${TAG#baseline_}; mkdir -p $LOG
 export X509_USER_PROXY=/work/users/$U/x509up OMP_NUM_THREADS=${OMP_NUM_THREADS:-8}
 GPY=/work/pixi/global/.pixi/envs/default/bin/python
 
-TCFG=configs/training/baseline_v2.json
-M=$V/models/baseline_v2                      # = output_dir of $TCFG
+TCFG=configs/training/baseline_${VER}.json
+M=$V/models/baseline_${VER}                      # = output_dir of $TCFG
 ST=$V/stage                                  # staging of the skims on /work (drained to /depot)
-SR0=$V/sr/baseline_v2_it0                    # step f: SRs with the baseline SR configs
-SRC=$V/sr/baseline_v2_configs                # step g: SR configs with the v2 reference TFs
+SR0=$V/sr/baseline_${VER}_it0                    # step f: SRs with the baseline SR configs
+SRC=$V/sr/baseline_${VER}_configs                # step g: SR configs with the v2 reference TFs
 SR=$V/sr/$TAG                                # final SRs
 H=$V/hists/${TAG}_syst; HD=$V/hists/${TAG}_data
 SYST=$V/syst/$TAG; Q=$V/qcd_est
@@ -139,18 +141,18 @@ fi
 # ---------------------------------------------------------------- b: training skims (prescaled, nominal)
 if want b; then
   check_proxy 48; sync_mirror
-  S=$ST/skims_v2; D=$DEP/skims_v2; mkdir -p $D $V/hists/skims_v2
+  S=$ST/skims_${VER}; D=$DEP/skims_${VER}; mkdir -p $D $V/hists/skims_${VER}
   drain_start $S $D train
   run_skim() { s=$1; [ -f $S/$s/_DONE.json ] && return 0; gateway_wait
     log "start $s"
     pixi run vvv run $s --gateway --skim-dir $S --skim-prescale configs/skim_prescales.json --batch-files 500 \
-        --output $V/hists/skims_v2 > $LOG/b_$s.log 2>&1 || log "FAILED $s"
+        --output $V/hists/skims_${VER} > $LOG/b_$s.log 2>&1 || log "FAILED $s"
     log "end $s"; }
   export -f run_skim log gateway_wait; export S V LOG
   for pass in 1 2 3; do largest_first $TRAIN_SAMPLES | xargs -P $NPAR -I{} bash -c 'run_skim {}'; done
   missing=$(skim_missing $S $TRAIN_SAMPLES)
   [ -z "$missing" ] || die "training skims incomplete: $missing (drain loop left running: kill $DRAIN or rerun)"
-  drain_finish $S $D $DRAIN --prescaled || die "drain --dedup/--check of skims_v2 failed"
+  drain_finish $S $D $DRAIN --prescaled || die "drain --dedup/--check of skims_${VER} failed"
   done_step b
 fi
 
@@ -158,7 +160,7 @@ fi
 models_missing() { for c in $CATS; do for r in 0 1 2 3 4; do
   [ -f $M/$c/fold$r/${c}_model.json ] || echo $c/fold$r; done; done; }
 if want c; then
-  [ -z "$(skim_missing $DEP/skims_v2 $TRAIN_SAMPLES)" ] || die "step b first (skims_v2 incomplete)"
+  [ -z "$(skim_missing $DEP/skims_${VER} $TRAIN_SAMPLES)" ] || die "step b first (skims_${VER} incomplete)"
   for attempt in 1 2 3; do
     [ -z "$(models_missing)" ] && break
     # submissions are refused while no T4 is free: retry every 10 min; resubmitting resumes (finished folds skipped)
@@ -181,18 +183,18 @@ fi
 if want d; then
   [ -z "$(models_missing)" ] || die "step c first (models missing)"
   check_proxy 48; sync_mirror
-  S=$ST/skims_mc_fit_v2; D=$DEP/skims_mc_fit_v2; mkdir -p $D $V/hists/mc_score_skim_v2
+  S=$ST/skims_mc_fit_${VER}; D=$DEP/skims_mc_fit_${VER}; mkdir -p $D $V/hists/mc_score_skim_${VER}
   drain_start $S $D mc_fit
   run_fit() { s=$1; [ -f $S/$s/_DONE.json ] && return 0; gateway_wait
     log "start $s"
     pixi run vvv run $s --gateway --skim-dir $S --skim-cut $TCFG $MODEL_ARGS --no-jet-variations --batch-files 500 \
-        --output $V/hists/mc_score_skim_v2 > $LOG/d_$s.log 2>&1 || log "FAILED $s"
+        --output $V/hists/mc_score_skim_${VER} > $LOG/d_$s.log 2>&1 || log "FAILED $s"
     log "end $s"; }
   export -f run_fit log gateway_wait; export S V LOG TCFG MODEL_ARGS
   for pass in 1 2 3; do largest_first $MC_SAMPLES | xargs -P $NPAR -I{} bash -c 'run_fit {}'; done
   missing=$(skim_missing $S $MC_SAMPLES)
   [ -z "$missing" ] || die "MC fit-region skims incomplete: $missing (drain loop left running: kill $DRAIN or rerun)"
-  drain_finish $S $D $DRAIN || die "drain --dedup/--check of skims_mc_fit_v2 failed"
+  drain_finish $S $D $DRAIN || die "drain --dedup/--check of skims_mc_fit_${VER} failed"
   done_step d
 fi
 
@@ -200,25 +202,25 @@ fi
 if want e; then
   [ -z "$(models_missing)" ] || die "step c first (models missing)"
   check_proxy 48; sync_mirror
-  S=$ST/skims_data_v2; D=$DEP/skims_data_v2; mkdir -p $D
+  S=$ST/skims_data_${VER}; D=$DEP/skims_data_${VER}; mkdir -p $D
   drain_start $S $D data
   for i in 1 2 3; do
     [ -f $S/data_2024/_DONE.json ] && break; gateway_wait
     pixi run vvv run data_2024 --gateway --skim-dir $S --skim-cut $TCFG $MODEL_ARGS --batch-files 500 \
-        --output $V/hists/data_skim_v2 2>&1 | grep -v "━" > $LOG/e_data_2024.$i.log
+        --output $V/hists/data_skim_${VER} 2>&1 | grep -v "━" > $LOG/e_data_2024.$i.log
   done
   [ -f $S/data_2024/_DONE.json ] || die "data skim incomplete (drain loop left running: kill $DRAIN or rerun)"
   python3 -c "
 import json; d = json.load(open('$S/data_2024/_DONE.json')); n = len(d.get('excluded_files', []))
 print('data_2024:', d['n_files'], 'files,', n, 'excluded'); assert n == 22, 'expected the 22 excluded files'" ||
     die "unexpected excluded files (data/filelists/data_2024.excluded.json changed?)"
-  drain_finish $S $D $DRAIN || die "drain --dedup/--check of skims_data_v2 failed"
+  drain_finish $S $D $DRAIN || die "drain --dedup/--check of skims_data_${VER} failed"
   done_step e
 fi
 
 # ---------------------------------------------------------------- f: SR optimisation, baseline SR configs
 optimise() {  # CONFIG CATEGORY OUTDIR
-  pixi run python scripts/optimise_signal_regions.py $1 --skim-dir $DEP/skims_mc_fit_v2 --training-config $TCFG \
+  pixi run python scripts/optimise_signal_regions.py $1 --skim-dir $DEP/skims_mc_fit_${VER} --training-config $TCFG \
       --category $2 --deterministic --cells --output-dir $3/$2 > $3/$2.log 2>&1
   local rc=$?; log "SR $2 -> $3: exit $rc $(grep -E 'Z_comb' $3/$2.log | tail -1)"; return $rc; }
 if want f; then
@@ -234,14 +236,14 @@ fi
 # ---------------------------------------------------------------- g: reference TFs and re-optimisation
 if want g; then
   [ -f $LOG/f.done ] || die "step f first"
-  mkdir -p $SRC $SR $V/sr/baseline_v2_reftf
+  mkdir -p $SRC $SR $V/sr/baseline_${VER}_reftf
   for c in $ABCD; do
     point=$(python3 -c "import json;print(json.load(open('configs/signal_regions/$c.json'))['legacy_point'])")
-    out=$V/sr/baseline_v2_reftf/${c}_loosened.json
+    out=$V/sr/baseline_${VER}_reftf/${c}_loosened.json
     # as the baseline: x2 and x3 loosening, but x2 only for unresolved (its x3 TF_MC fit is poor, chi2/ndf ~190/20)
     loosen="2 3"; [ $c = boosted2_unresolved ] && loosen="2"
     [ -f $out ] || pixi run python scripts/reference_tf.py $LEGACY/selections/BDT/study_boosted3/sr_granularity/$point/qcd_est.json \
-        --skim-dir $DEP/skims_mc_fit_v2 --training-config $TCFG --category $c --output-dir $V/sr/baseline_v2_reftf \
+        --skim-dir $DEP/skims_mc_fit_${VER} --training-config $TCFG --category $c --output-dir $V/sr/baseline_${VER}_reftf \
         --sr-csv $SR0/$c/signal_region.csv --loosen $loosen 2>&1 | grep loosen
     [ -f $out ] || die "reference TFs of $c failed"
     # the baseline config with abcd_uncertainty.transfer_factors = the mean model TF over the loosening factors
@@ -255,7 +257,7 @@ spread = 0.5 * (np.max([r["tf_model"] for r in rows], axis=0) - np.min([r["tf_mo
 cfg = json.load(open(f"configs/signal_regions/{cat}.json"))
 old = cfg["abcd_uncertainty"]["transfer_factors"]
 cfg["abcd_uncertainty"]["transfer_factors"] = [round(float(x), 3) for x in tf]
-cfg["source"] = (f"baseline_v2 reference transfer factors: mean of the mass-fit model TFs of the step-f SR boxes loosened "
+cfg["source"] = (f"reference transfer factors: mean of the mass-fit model TFs of the step-f SR boxes loosened "
                  f"x{tuple(r['factor'] for r in rows)} (scripts/reference_tf.py --loosen; half-spread "
                  f"{[round(float(x), 3) for x in spread]}), replacing the baseline {old}")
 open(dest, "w").write(json.dumps(cfg, indent=1) + "\n")
@@ -289,7 +291,7 @@ if want h; then
   for pass in 1 2 3; do largest_first $TRAIN_SAMPLES $DATA | xargs -P $NPAR -I{} bash -c 'run_hist {}'; done
   missing=$(for s in $TRAIN_SAMPLES; do [ -f $H/$s.pkl ] || echo $s; done)
   [ -z "$missing" ] || die "histogram pass incomplete: $missing (downstream not run)"
-  [ -f $HD/data_2024.pkl ] || log "WARNING: no data_2024 histograms (not needed below: data comes from skims_data_v2)"
+  [ -f $HD/data_2024.pkl ] || log "WARNING: no data_2024 histograms (not needed below: data comes from skims_data_${VER})"
   SRARGS=$(for c in $CATS; do echo --signal-regions $c=$SR/$c/signal_region.csv; done)
   pixi run python scripts/make_syst_yields.py $H $SRARGS --training-config $TCFG \
       --systs theory,pileup,jes,jer,jms,jmr,toppt --output-dir $SYST > $LOG/h_syst.log 2>&1 || die "make_syst_yields failed"
@@ -302,7 +304,7 @@ if want h; then
         --output-dir $Q/${TAG}_hists/$c --plots > $LOG/h_qcd_$c.log 2>&1 || die "estimate_qcd $c failed"
     # with the blinded data (MC at the data luminosity, the estimate_qcd default with data)
     [ -z "$DATA" ] || [ -f $Q/${TAG}_hists_data/$c/qcd_abcd_yields.root ] || pixi run python scripts/estimate_qcd.py $QE --hists $H \
-        --data-skim-dir $DEP/skims_data_v2 --training-config $TCFG --category $c \
+        --data-skim-dir $DEP/skims_data_${VER} --training-config $TCFG --category $c \
         --signal-region-csv $SR/$c/signal_region.csv --output-dir $Q/${TAG}_hists_data/$c --plots \
         > $LOG/h_qcd_data_$c.log 2>&1 || die "estimate_qcd --data-skim-dir $c failed"
     log "qcd $c done"
