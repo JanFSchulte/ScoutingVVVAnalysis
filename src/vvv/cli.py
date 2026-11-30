@@ -374,18 +374,34 @@ def ttbar_cr(
         file_batches = [files[i:i + batch_files] for i in range(0, len(files), batch_files)] if batch_files else [files]
         selected = batch_selection(batches, batch_files, len(file_batches))
         work[name] = (file_batches, selected)
+    # A failing batch or sample (e.g. every file unreadable: skipbadfiles leaves no chunk) is reported and
+    # skipped, as in `run`: nothing is written for it, so a rerun retries it; the exit status is 1 if any failed.
+    failed = []
     for name, (file_batches, selected) in work.items():
+        n_failed = 0
         for i in selected:
             path = output_dir / name / f"b{batch_files}_{i:05d}.pkl" if batch_files else output_dir / f"{name}.pkl"
             if batch_files and path.exists():
                 continue
+            label = f"{name} batch {i}/{len(file_batches)}" if batch_files else name
             # After batching, so the batch boundaries do not move (as in `run`).
             batch, dropped = _drop_excluded(name, file_batches[i])
-            out = runner({name: {"files": {f: "Events" for f in batch}}}, proc, treename="Events")
+            try:
+                out = runner({name: {"files": {f: "Events" for f in batch}}}, proc, treename="Events")
+            except Exception as err:  # noqa: BLE001 - report it, go on with the other batches
+                n_failed += 1
+                typer.echo(f"{label}: FAILED {type(err).__name__}: {err}")
+                continue
             out["excluded_files"] = dropped
             _dump(out, path)
-            label = f"{name} batch {i}/{len(file_batches)}" if batch_files else name
             typer.echo(f"{label}: {json.dumps(out['cutflow'][name])}")
+        if n_failed:
+            failed.append(name)
+            if batch_files:
+                typer.echo(f"{name}: {n_failed} of {len(selected)} batches failed")
+    if failed:
+        typer.echo(f"{len(failed)} samples failed (rerun to retry): {' '.join(failed)}")
+        raise typer.Exit(1)
 
 
 def batch_selection(batches: str | None, batch_files: int | None, n_batches: int) -> range:
