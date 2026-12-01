@@ -152,7 +152,11 @@ def load_split_data(cfg, category, fold):
                 w = data["weight"][pick].astype(np.float64) * (len(data["event"]) / max(len(pick), 1))
                 total, abs_total = w.sum(), np.abs(w).sum()
                 if total <= 0:
-                    raise RuntimeError(f"{category}/{sample}/{split}: non-positive signed weight sum")
+                    # A sample whose signed weights cancel in this split (few aMC@NLO events, e.g. WZto4Q in 2lep)
+                    # contributes nothing there and cannot be renormalised: it is left out of this split.
+                    print(f"WARNING {category}/{sample}/{split}: non-positive signed weight sum {total:.4g} "
+                          f"({len(pick)} events): sample left out of this split", flush=True)
+                    continue
                 w = np.abs(w) * (total / abs_total)
                 cols = {c: data[c][pick] for c in columns}
                 keep = threshold_mask(cols, train_thresholds)
