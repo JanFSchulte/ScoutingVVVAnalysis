@@ -62,6 +62,7 @@ SYST=$V/syst/$TAG; Q=$V/qcd_est
 CATS="boosted3 boosted2_resolved boosted2_unresolved boosted2_leptonic_1lep boosted2_leptonic_2lep"
 ABCD="boosted3 boosted2_resolved boosted2_unresolved"
 TTBAR="ttbar_had ttbar_semilep ttbar_2l2nu"
+NWORKERS=${NWORKERS:-75}                     # Dask workers of a cluster the driver creates
 NPAR=${NPAR:-6}                              # samples processed at once on the gateway
 STEPS=${STEPS:-a b c d e f g h i}
 FORCE=${FORCE:-0}
@@ -78,9 +79,23 @@ check_proxy() {  # a long Dask step needs the proxy for its whole length (X509_U
   voms-proxy-info -file $X509_USER_PROXY -exists -valid ${1:-48}:00 > /dev/null 2>&1 ||
     die "VOMS proxy $X509_USER_PROXY missing or valid < ${1:-48} h: voms-proxy-init -voms cms -valid 192:00"; }
 
-gateway_wait() {  # facility outages: wait instead of failing every sample
+ensure_cluster() {  # an idle cluster is removed (e.g. while Ray trains): create ours if the user has none
+  mkdir $LOG/.cluster_lock 2>/dev/null || return 0   # one creator at a time (parallel run_* subshells)
+  timeout 600 pixi run python - <<PY > $LOG/ensure_cluster.log 2>&1 && log "no Dask cluster: created one ($NWORKERS workers)"
+import sys
+from dask_gateway import Gateway
+g = Gateway()
+if g.list_clusters():
+    sys.exit(1)
+o = g.cluster_options()
+o.pixi_project = "$V/code"; o.worker_cores = 1; o.worker_memory = 8
+o.env = {"X509_USER_PROXY": "$X509_USER_PROXY", "X509_CERT_DIR": "/cvmfs/cms.cern.ch/grid/etc/grid-security/certificates"}
+g.new_cluster(o, shutdown_on_close=False).scale($NWORKERS)
+PY
+  rmdir $LOG/.cluster_lock; }
+gateway_wait() {  # facility outages: wait instead of failing every sample; no cluster at all: create one
   until timeout 120 pixi run python -c "from vvv.cli import _gateway_client; _gateway_client().scheduler_info()" \
-        > /dev/null 2>&1; do log "gateway unreachable, waiting"; sleep 600; done; }
+        > /dev/null 2>&1; do ensure_cluster; log "gateway unreachable, waiting"; sleep 600; done; }
 
 sync_mirror() {  # at the start of a Dask step only; then restart the workers so they import the synced code
   local rev synced=0; rev=$(git rev-parse HEAD)$(git status --porcelain --untracked-files=no | sha1sum | cut -c1-8)
@@ -148,7 +163,7 @@ if want b; then
     pixi run vvv run $s --gateway --skim-dir $S --skim-prescale configs/skim_prescales.json --batch-files 500 \
         --output $V/hists/skims_${VER} > $LOG/b_$s.log 2>&1 || log "FAILED $s"
     log "end $s"; }
-  export -f run_skim log gateway_wait; export S V LOG
+  export -f run_skim log gateway_wait ensure_cluster; export S V LOG NWORKERS
   for pass in 1 2 3; do largest_first $TRAIN_SAMPLES | xargs -P $NPAR -I{} bash -c 'run_skim {}'; done
   missing=$(skim_missing $S $TRAIN_SAMPLES)
   [ -z "$missing" ] || die "training skims incomplete: $missing (drain loop left running: kill $DRAIN or rerun)"
@@ -190,7 +205,7 @@ if want d; then
     pixi run vvv run $s --gateway --skim-dir $S --skim-cut $TCFG $MODEL_ARGS --no-jet-variations --batch-files 500 \
         --output $V/hists/mc_score_skim_${VER} > $LOG/d_$s.log 2>&1 || log "FAILED $s"
     log "end $s"; }
-  export -f run_fit log gateway_wait; export S V LOG TCFG MODEL_ARGS
+  export -f run_fit log gateway_wait ensure_cluster; export S V LOG TCFG MODEL_ARGS NWORKERS
   for pass in 1 2 3; do largest_first $MC_SAMPLES | xargs -P $NPAR -I{} bash -c 'run_fit {}'; done
   missing=$(skim_missing $S $MC_SAMPLES)
   [ -z "$missing" ] || die "MC fit-region skims incomplete: $missing (drain loop left running: kill $DRAIN or rerun)"
@@ -285,7 +300,7 @@ if want h; then
     log "start $s"
     pixi run vvv run $s $ARGS --gateway --output $out > ${out%.pkl}.log 2>&1 || log "FAILED $s"
     log "end $s"; grep -iE "skipping bad file" ${out%.pkl}.log | head -2; }
-  export -f run_hist log gateway_wait; export H HD ARGS
+  export -f run_hist log gateway_wait ensure_cluster; export H HD ARGS V LOG NWORKERS
   # data_2024 only once its skim is complete (step e): without it, the data parts below are deferred
   DATA=; [ -f $LOG/e.done ] && DATA=data_2024 || log "WARNING: step e not done: data histograms and data mass-fit inputs deferred"
   for pass in 1 2 3; do largest_first $TRAIN_SAMPLES $DATA | xargs -P $NPAR -I{} bash -c 'run_hist {}'; done
