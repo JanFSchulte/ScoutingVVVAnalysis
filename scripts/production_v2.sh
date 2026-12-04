@@ -82,6 +82,7 @@ check_proxy() {  # a long Dask step needs the proxy for its whole length (X509_U
 ensure_cluster() {  # an idle cluster is removed (e.g. while Ray trains): create ours if the user has none
   mkdir $LOG/.cluster_lock 2>/dev/null || return 0   # one creator at a time (parallel run_* subshells)
   timeout 600 pixi run python - <<PY > $LOG/ensure_cluster.log 2>&1 && log "no Dask cluster: created one ($NWORKERS workers)"
+import os
 import sys
 from dask_gateway import Gateway
 g = Gateway()
@@ -89,7 +90,9 @@ if g.list_clusters():
     sys.exit(1)
 o = g.cluster_options()
 o.pixi_project = "$V/code"; o.worker_cores = 1; o.worker_memory = 8
-o.env = {"X509_USER_PROXY": "$X509_USER_PROXY", "X509_CERT_DIR": "/cvmfs/cms.cern.ch/grid/etc/grid-security/certificates"}
+# the gateway requires the environment (PATH among it); workers inherit none of the session's
+o.env = {**os.environ, "X509_USER_PROXY": "$X509_USER_PROXY",
+         "X509_CERT_DIR": "/cvmfs/cms.cern.ch/grid/etc/grid-security/certificates"}
 g.new_cluster(o, shutdown_on_close=False).scale($NWORKERS)
 PY
   rmdir $LOG/.cluster_lock; }
