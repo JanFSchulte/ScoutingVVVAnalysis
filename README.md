@@ -239,6 +239,8 @@ pixi run python scripts/compact_skims.py /work/users/$USER/vvv/skims /depot/cms/
 models in `${VVV_WORK}/models/baseline_v2`; the b veto and the budgets (hence `configs/skim_prescales.json`) are
 unchanged. `scripts/production_v2.sh` is the documented, resumable driver of the whole v2 chain (ttbar metadata,
 skims, training, scored MC and data skims, SRs, reference TFs, systematics histograms, QCD inputs, fits).
+`configs/training/baseline_v3.json` (the default, `VER=v3`) is `baseline_v2.json` on skims made with the
+current event and jet treatment (`${VVV_DEPOT}/skims_v3`, `${VVV_WORK}/models/baseline_v3`).
 
 Models land in the legacy layout: `<output_dir>/<category>/fold<r>/<category>_model.json`,
 `branch.json`, `selection.json`, plus `training_log.json`. `vvv run --model-dir
@@ -504,22 +506,34 @@ The validations below hold for the code at 45bb03e; the later changes of
 | Blinded data/MC comparisons | `validation/blinding.py`, `scripts/plot_data_mc.py` | blinding cut asserted on every data batch and on every SR histogram, with the window of each category's msoftdrop_1 threshold in the training config; unit tests at the window edges |
 | Workflow tools: BDT configuration suite (Ray, NRP/Purdue), reference transfer factors, msd sculpting check, mass-fit sensitivity check | `scripts/bdt_suite/`, `scripts/reference_tf.py`, `scripts/sculpting_check.py`, `scripts/fitcheck_massfit.py` | fit check reproduces two legacy production points' Z and r95 |
 
-### Baseline (2026-11-13)
+### Baseline: v3 (2026-12-04)
 
-- Models (`configs/training/baseline.json`): boosted3, resolved and unresolved mass-decorrelated
-  (legacy budgets); 1lep and 2lep without decorrelation (QCD from MC there).
-- SRs (`configs/signal_regions/*.json`, deterministic): ABCD categories with region-independent
-  transfer factors from the loosened SR boxes (`scripts/reference_tf.py --loosen`).
+- Models (`configs/training/baseline_v3.json`): the v2 training settings (UParT b-vs-all counts as BDT
+  inputs; boosted3, resolved and unresolved mass-decorrelated, 1lep and 2lep without decorrelation) on
+  skims with the current [event and jet treatment](#event-and-jet-treatment) (jet veto map, scouting jet
+  ID, hybrid JER, per-category triggers, WP90 prompt leptons subtracted and added back) and top-pT
+  reweighted ttbar.
+- SRs (`configs/signal_regions/*.json`, deterministic): ABCD categories with region-independent reference
+  transfer factors (`scripts/reference_tf.py --loosen`, the v3 values in the configs); the leptonic SRs with
+  a relative background systematic in the SR significance (`bkg_rel_syst` 0.15 / 0.18).
 - JMS 1.057 +- 0.028, JMR 1 +- 0.30 (`data/corrections/jms_jmr_results.json`; ttbar CR of 2026-11-23 on data_2024 with the
   PR #1 treatment, JMR fixed to 1 with the measured uncertainty, measured 0.89; to be refitted with the final lepton
   treatment once the full data_2024 is available again).
-- This baseline was made with the event and jet treatment before
-  [Event and jet treatment](#event-and-jet-treatment) (triggers, jet ID, lepton subtraction, JER, jet
-  veto map); its products and numbers have to be remade with the current code.
-- Expected sensitivity (`combine.C` mass fit, Asimov, 255.8 fb^-1, all nuisances): Z = 2.36,
-  r95 = 0.86 for the five categories combined (1lep 1.69, 2lep 1.03, unresolved 1.11, boosted3 0.84,
-  resolved 0.51); outputs in `${VVV_WORK}/fit/baseline/summary.md`.
-- Blinded data checks: `${VVV_WORK}/data_check/report.md` and `${VVV_WORK}/data_mc_plots/README.md`.
+- Expected sensitivity (`combine.C` mass fit, Asimov, 255.8 fb^-1, all nuisances; `configs/fitcheck/baseline_v3.json`,
+  `${VVV_WORK}/fit/baseline_v3/summary.md`): Z = 2.46, r95 = 0.82 for the five categories combined.
+
+  | version | all5 Z (r95) | boosted3 | resolved | unresolved | 1lep | 2lep |
+  |---|---|---|---|---|---|---|
+  | baseline (2026-11-13, previous jet treatment) | 2.36 (0.86) | 0.84 | 0.51 | 1.11 | 1.69 | 1.03 |
+  | v2 final (b-vs-all inputs, top pT, leptonic `bkg_rel_syst`) | 2.39 (0.81) | 0.90 | 0.53 | 1.18 | 1.81 | 0.97 |
+  | **v3** (+ PR #1 event and jet treatment, new JMS/JMR) | **2.46 (0.82)** | 0.79 | 0.55 | 1.03 | 1.98 | 0.98 |
+
+  The jet veto map removes 13-21% of the preselected events (VVV 18%, top 21%, V+jets 14%, QCD 13%): the
+  hadronic categories lose (Z 1.50 -> 1.34), the leptonic ones gain (1.98 -> 2.15).
+- Data: half of data_2024 (the `_v7` ScoutingNano files) is lost; only `skims_data_baseline` (scored with the
+  first baseline models, previous jet treatment) still holds those events. The data-dependent steps of v3 are
+  deferred until a new data production exists.
+- Blinded data checks (first baseline): `${VVV_WORK}/data_check/report.md` and `${VVV_WORK}/data_mc_plots/README.md`.
   Data in the boosted2_unresolved SR1 sidebands is ~4.5x the MC prediction, in events with a
   boosted jet against large MET; no Z(->nunu)+jets sample exists in the MC (nor in legacy).
 
@@ -527,8 +541,11 @@ The validations below hold for the code at 45bb03e; the later changes of
 
 Before unblinding:
 
-- [ ] Production v2 (`scripts/production_v2.sh`): top-pT reweighted ttbar and the b-vs-all BDT inputs
-      (`configs/training/baseline_v2.json`); then compare with the baseline (`configs/fitcheck/baseline_v2.json`).
+- [x] Production v2 (top-pT, b-vs-all inputs) and v3 (PR #1 event and jet treatment): see the baseline above.
+- [ ] boosted2_unresolved reference transfer factors: the v3 TF_MC fit is poor (chi2/ndf 88/20, second TF 4.6
+      vs 3.9 in v2).
+- [ ] New data production (the `_v7` data_2024 files are lost); then the v3 data skim, the blinded data
+      inputs and the JMS/JMR refit with the final lepton treatment.
 
 - [ ] Add Z(->nunu)+jets MC (missing in legacy too) and recheck the unresolved SR1 sideband excess;
       retrain/re-optimise if the background changes.

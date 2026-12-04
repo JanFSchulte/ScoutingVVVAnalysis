@@ -41,11 +41,11 @@ U=${NB_USER:-$USER}
 V=${VVV_WORK:-/work/users/$U/vvv}
 DEP=${VVV_DEPOT:-/depot/cms/users/$U/VVV}
 LEGACY=${VVV_LEGACY:-$REPO/../CMSSW_16_1_0_pre4/src/ScoutingVVVTools}
-# VER (default v2) names the skims, models and SR configs of steps b-g (configs/training/baseline_$VER.json);
+# VER (default v3; v2 as VER=v2) names the skims, models and SR configs of steps b-g (configs/training/baseline_$VER.json);
 # TAG (default baseline_$VER) names the outputs of steps g-i (final SRs, histograms, syst, QCD inputs, fits, log),
 # e.g. TAG=baseline_v2_relsyst STEPS="h i" for SRs re-optimised elsewhere ($V/sr/$TAG), with
 # configs/fitcheck/$TAG.json; training, models and skims are shared.
-VER=${VER:-v2}                               # production version: skims, models, SR configs, log
+VER=${VER:-v3}                               # production version (default v3): skims, models, SR configs, log
 TAG=${TAG:-baseline_$VER}
 LOG=$V/logs/production_${TAG#baseline_}; mkdir -p $LOG
 export X509_USER_PROXY=/work/users/$U/x509up OMP_NUM_THREADS=${OMP_NUM_THREADS:-8}

@@ -62,6 +62,7 @@ The guiding rule is **validate against legacy at every stage**. The legacy chain
     - `n_events` is round(n_eff);
     - `nom_sum` is lumi-weighted;
     - the msoftdrop_1 window is whole bins.
+- v3 default (2026-12-04): `VER=v3` (configs/training/baseline_v3.json, skims_v3, models/baseline_v3, SRs and reference TFs of the v3 production; the hadronic SR configs carry the v3 TFs). v3 vs v2 final: all5 Z 2.39 -> 2.46, r95 0.81 -> 0.82; hadronic 1.50 -> 1.34 (jet veto map: 18% of the signal vs 13-14% of QCD/V+jets), leptonic 1.98 -> 2.15. Superseded skims deleted (baseline, v2, studies); kept: skims_data_baseline (the only copy of the lost _v7 data events) and skims_plots.
 - SR optimisation with systematics (2026-11-27): the leptonic categories' SRs are optimised with a relative background systematic in the Asimov significance (`bkg_rel_syst`, sigma_B^2 += (f B)^2; 1lep 0.15, 2lep 0.18, the average relative background systematic per SR of the baseline_v2 cards). Without it the v2 1lep SRs included a large low-purity region (S/B 0.9%) that the fit's systematics swamped (1lep Z 1.69 -> 1.52). The hadronic categories keep it off: the data-driven QCD (ABCD variance, control counts) already penalises large boxes, and the term made them worse. Final v2: `configs/fitcheck/baseline_v2_final.json`, studies in `${VVV_WORK}/fit/lep_regression/`.
 - SR optimisation (2026-11-05): `tie_break: "deterministic"` for new SRs (hardware- and order-independent); `"legacy"` only for closure.
 
