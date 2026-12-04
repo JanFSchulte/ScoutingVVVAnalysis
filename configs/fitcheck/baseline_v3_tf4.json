@@ -1,0 +1,74 @@
+{
+ "note": "v3 with the boosted2_unresolved TF_MC order 4 (reference TFs and SRs re-optimised) vs v3 and the final v2",
+ "legacy_repo": "${VVV_LEGACY}",
+ "cmssw_src": "${VVV_CMSSW}",
+ "categories": [
+  "boosted3",
+  "boosted2_resolved",
+  "boosted2_unresolved",
+  "boosted2_leptonic_1lep",
+  "boosted2_leptonic_2lep"
+ ],
+ "combinations": {
+  "all5": [
+   "boosted3",
+   "boosted2_resolved",
+   "boosted2_unresolved",
+   "boosted2_leptonic_1lep",
+   "boosted2_leptonic_2lep"
+  ],
+  "hadronic": [
+   "boosted3",
+   "boosted2_resolved",
+   "boosted2_unresolved"
+  ],
+  "leptonic": [
+   "boosted2_leptonic_1lep",
+   "boosted2_leptonic_2lep"
+  ]
+ },
+ "setups": {
+  "syst": [
+   "lumi",
+   "trigger",
+   "xsec",
+   "autoMCStats"
+  ],
+  "all": []
+ },
+ "variants": {
+  "baseline_v2_final": {
+   "training_config": "configs/training/baseline_v2.json",
+   "root_files": {
+    "boosted3": "${VVV_WORK}/qcd_est/baseline_v2_hists/boosted3/qcd_abcd_yields.root",
+    "boosted2_resolved": "${VVV_WORK}/qcd_est/baseline_v2_hists/boosted2_resolved/qcd_abcd_yields.root",
+    "boosted2_unresolved": "${VVV_WORK}/qcd_est/baseline_v2_hists/boosted2_unresolved/qcd_abcd_yields.root",
+    "boosted2_leptonic_1lep": "${VVV_WORK}/qcd_est/baseline_v2_relsyst_hists/boosted2_leptonic_1lep/qcd_abcd_yields.root",
+    "boosted2_leptonic_2lep": "${VVV_WORK}/qcd_est/baseline_v2_relsyst_hists/boosted2_leptonic_2lep/qcd_abcd_yields.root"
+   },
+   "syst_dir": "${VVV_WORK}/syst/baseline_v2_final"
+  },
+  "baseline_v3": {
+   "training_config": "configs/training/baseline_v3.json",
+   "root_files": {
+    "boosted3": "${VVV_WORK}/qcd_est/baseline_v3_hists/boosted3/qcd_abcd_yields.root",
+    "boosted2_resolved": "${VVV_WORK}/qcd_est/baseline_v3_hists/boosted2_resolved/qcd_abcd_yields.root",
+    "boosted2_unresolved": "${VVV_WORK}/qcd_est/baseline_v3_hists/boosted2_unresolved/qcd_abcd_yields.root",
+    "boosted2_leptonic_1lep": "${VVV_WORK}/qcd_est/baseline_v3_hists/boosted2_leptonic_1lep/qcd_abcd_yields.root",
+    "boosted2_leptonic_2lep": "${VVV_WORK}/qcd_est/baseline_v3_hists/boosted2_leptonic_2lep/qcd_abcd_yields.root"
+   },
+   "syst_dir": "${VVV_WORK}/syst/baseline_v3"
+  },
+  "baseline_v3_tf4": {
+   "training_config": "configs/training/baseline_v3.json",
+   "root_files": {
+    "boosted3": "${VVV_WORK}/qcd_est/baseline_v3_tf4_hists/boosted3/qcd_abcd_yields.root",
+    "boosted2_resolved": "${VVV_WORK}/qcd_est/baseline_v3_tf4_hists/boosted2_resolved/qcd_abcd_yields.root",
+    "boosted2_unresolved": "${VVV_WORK}/qcd_est/baseline_v3_tf4_hists/boosted2_unresolved/qcd_abcd_yields.root",
+    "boosted2_leptonic_1lep": "${VVV_WORK}/qcd_est/baseline_v3_tf4_hists/boosted2_leptonic_1lep/qcd_abcd_yields.root",
+    "boosted2_leptonic_2lep": "${VVV_WORK}/qcd_est/baseline_v3_tf4_hists/boosted2_leptonic_2lep/qcd_abcd_yields.root"
+   },
+   "syst_dir": "${VVV_WORK}/syst/baseline_v3_tf4"
+  }
+ }
+}

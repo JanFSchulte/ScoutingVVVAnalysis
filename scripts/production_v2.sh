@@ -127,6 +127,11 @@ drain_finish() {  # SRC DEST PID [CHECK_ARGS]: stop the loop (it drains once mor
   pixi run python scripts/drain_skims.py $1 $2 --dedup || return 1
   pixi run python scripts/drain_skims.py $1 $2 --check ${4:-}; }
 
+qcd_est_cfg() {  # CATEGORY: configs/qcd_est/<category>.json if the repository overrides it, else the legacy point's
+  if [ -f configs/qcd_est/$1.json ]; then echo configs/qcd_est/$1.json; return; fi
+  local point; point=$(python3 -c "import json;print(json.load(open('configs/signal_regions/$1.json'))['legacy_point'])")
+  echo $LEGACY/selections/BDT/study_boosted3/sr_granularity/$point/qcd_est.json; }
+
 skim_missing() {  # DIR SAMPLES...: samples without DIR/<s>/_DONE.json
   local d=$1; shift; for s in "$@"; do [ -f $d/$s/_DONE.json ] || echo $s; done; }
 
@@ -255,9 +260,9 @@ if want g; then
   for c in $ABCD; do
     point=$(python3 -c "import json;print(json.load(open('configs/signal_regions/$c.json'))['legacy_point'])")
     out=$V/sr/baseline_${VER}_reftf/${c}_loosened.json
-    # as the baseline: x2 and x3 loosening, but x2 only for unresolved (its x3 TF_MC fit is poor, chi2/ndf ~190/20)
-    loosen="2 3"; [ $c = boosted2_unresolved ] && loosen="2"
-    [ -f $out ] || pixi run python scripts/reference_tf.py $LEGACY/selections/BDT/study_boosted3/sr_granularity/$point/qcd_est.json \
+    # x2 and x3 loosening (unresolved: x3 usable since its TF_MC order 4, configs/qcd_est/boosted2_unresolved.json)
+    loosen="2 3"
+    [ -f $out ] || pixi run python scripts/reference_tf.py $(qcd_est_cfg $c) \
         --skim-dir $DEP/skims_mc_fit_${VER} --training-config $TCFG --category $c --output-dir $V/sr/baseline_${VER}_reftf \
         --sr-csv $SR0/$c/signal_region.csv --loosen $loosen 2>&1 | grep loosen
     [ -f $out ] || die "reference TFs of $c failed"
@@ -311,8 +316,7 @@ if want h; then
   pixi run python scripts/make_syst_yields.py $H $SRARGS --training-config $TCFG \
       --systs theory,pileup,jes,jer,jms,jmr,toppt --output-dir $SYST > $LOG/h_syst.log 2>&1 || die "make_syst_yields failed"
   for c in $CATS; do
-    point=$(python3 -c "import json;print(json.load(open('configs/signal_regions/$c.json'))['legacy_point'])")
-    QE=$LEGACY/selections/BDT/study_boosted3/sr_granularity/$point/qcd_est.json
+    QE=$(qcd_est_cfg $c)
     # Asimov inputs (MC at 255.8 fb^-1), for the expected fits of step i
     [ -f $Q/${TAG}_hists/$c/qcd_abcd_yields.root ] || pixi run python scripts/estimate_qcd.py $QE --hists $H \
         --training-config $TCFG --category $c --signal-region-csv $SR/$c/signal_region.csv \

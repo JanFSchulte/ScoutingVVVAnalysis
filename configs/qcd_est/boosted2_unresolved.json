@@ -1,0 +1,40 @@
+{
+ "lumi": 255.8,
+ "bdt_root": "/depot/cms/private/users/schul105/VVV/analysis/CMSSW_16_1_0_pre4/src/ScoutingVVVTools/selections/BDT/study_boosted3/kfold_finedecor_jec_powheg_unresolved/boosted2_unresolved",
+ "signal_region_csv": "/depot/cms/private/users/schul105/VVV/analysis/CMSSW_16_1_0_pre4/src/ScoutingVVVTools/selections/BDT/study_boosted3/sr_granularity/kfold_finedecor_jec_powheg_unresolved_massfit_owntf/n3_minb0_minc25/sr/signal_region.csv",
+ "output_dir": "/depot/cms/private/users/schul105/VVV/analysis/CMSSW_16_1_0_pre4/src/ScoutingVVVTools/selections/BDT/study_boosted3/sr_granularity/kfold_finedecor_jec_powheg_unresolved_massfit_owntf/n3_minb0_minc25/qcd_est",
+ "root_file_name": "qcd_abcd_yields.root",
+ "abcd_branches": {
+  "boosted2_unresolved": [
+   "ScoutingFatPFJetRecluster_msoftdrop_1"
+  ]
+ },
+ "abcd_sideband_mode": "complement",
+ "abcd_mode": "massfit",
+ "massfit": {
+  "boosted2_unresolved": {
+   "range": [
+    20,
+    250
+   ],
+   "width": 10,
+   "tfmc_order": 4,
+   "residual_order": 0,
+   "tfmc_free": true,
+   "bern_range": [
+    0,
+    10
+   ],
+   "smooth_templates": {
+    "VV": 2.0
+   }
+  }
+ },
+ "exclude_samples": [
+  "qcd_ht40to70",
+  "qcd_ht70to100",
+  "qcd_ht100to200",
+  "qcd_ht200to400"
+ ],
+ "_note": "Copy of the legacy kfold_finedecor_jec_powheg_unresolved_massfit_owntf/n3_minb0_minc25/qcd_est.json with massfit.boosted2_unresolved.tfmc_order 2 -> 4 (2026-12-04): order 2 does not describe the QCD MC pass/fail ratio (chi2/ndf 88/20 at x2 loosening, 173/20 at x3; the model TFs 25-40% above the MC truth), order 4 does (9.6/18 and 32/18, within 2-4%). Used by scripts/production_v2.sh instead of the legacy file (sr/tf_order_study)."
+}
