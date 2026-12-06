@@ -519,8 +519,12 @@ The validations below hold for the code at 45bb03e; the later changes of
 - JMS 1.057 +- 0.028, JMR 1 +- 0.30 (`data/corrections/jms_jmr_results.json`; ttbar CR of 2026-11-23 on data_2024 with the
   PR #1 treatment, JMR fixed to 1 with the measured uncertainty, measured 0.89; to be refitted with the final lepton
   treatment once the full data_2024 is available again).
-- Expected sensitivity (`combine.C` mass fit, Asimov, 255.8 fb^-1, all nuisances; `configs/fitcheck/baseline_v3.json`,
-  `${VVV_WORK}/fit/baseline_v3/summary.md`): Z = 2.46, r95 = 0.82 for the five categories combined.
+- boosted2_unresolved TF_MC of order 4 (`configs/qcd_est/boosted2_unresolved.json`; order 2 did not describe the QCD MC,
+  chi2/ndf 88/20), reference TFs 1.515 / 3.717, its SRs re-optimised with them (`${VVV_WORK}/sr/baseline_v3_tf4`); the fit
+  result is unchanged by it (unresolved Z 1.03, r95 2.09 -> 2.07).
+- Expected sensitivity (`combine.C` mass fit, Asimov, 255.8 fb^-1, all nuisances; `configs/fitcheck/baseline_v3_tf4.json`,
+  `${VVV_WORK}/fit/baseline_v3_tf4/summary.md`): Z = 2.46, r95 = 0.82 for the five categories combined. Differences below
+  ~0.5% between versions are within the run-to-run spread of the chain (same inputs, two histogram passes).
 
   | version | all5 Z (r95) | boosted3 | resolved | unresolved | 1lep | 2lep |
   |---|---|---|---|---|---|---|
@@ -542,8 +546,8 @@ The validations below hold for the code at 45bb03e; the later changes of
 Before unblinding:
 
 - [x] Production v2 (top-pT, b-vs-all inputs) and v3 (PR #1 event and jet treatment): see the baseline above.
-- [ ] boosted2_unresolved reference transfer factors: the v3 TF_MC fit is poor (chi2/ndf 88/20, second TF 4.6
-      vs 3.9 in v2).
+- [x] boosted2_unresolved reference transfer factors: TF_MC order 4 (was 2, chi2/ndf 88/20), SRs re-optimised;
+      no change in the fit result.
 - [ ] New data production (the `_v7` data_2024 files are lost); then the v3 data skim, the blinded data
       inputs and the JMS/JMR refit with the final lepton treatment.
 

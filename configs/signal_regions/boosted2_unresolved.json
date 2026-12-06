@@ -1,5 +1,5 @@
 {
- "source": "reference transfer factors: mean of the mass-fit model TFs of the SR boxes of iterations 0-2 loosened x(2,) (scripts/reference_tf.py --loosen; half-spread [0.0, 0.0]), replacing [1.16, 3.91]; 2026-11-10; transfer factors [2.003, 3.161] -> [2.022, 4.605]: the baseline_v3 reference TFs (2026-12-03, reference transfer factors)",
+ "source": "reference transfer factors: mean of the mass-fit model TFs of the SR boxes of iterations 0-2 loosened x(2,) (scripts/reference_tf.py --loosen; half-spread [0.0, 0.0]), replacing [1.16, 3.91]; 2026-11-10; transfer factors [2.003, 3.161] -> [2.022, 4.605]: the baseline_v3 reference TFs (2026-12-03, reference transfer factors); transfer factors [2.022, 4.605] -> [1.515, 3.717] (2026-12-06): reference TFs with TF_MC order 4 (configs/qcd_est/boosted2_unresolved.json), x2 and x3 loosening",
  "lumi": 255.8,
  "n_signal_regions": 3,
  "score_axes": "all",
@@ -40,8 +40,8 @@
   ],
   "nonclosure": 0.2,
   "transfer_factors": [
-   2.022,
-   4.605
+   1.515,
+   3.717
   ],
   "min_control_weight": 25.0
  },
