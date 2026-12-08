@@ -1,0 +1,4 @@
+{
+ "note": "Files of data/filelists/data_2024.json that vvv run skips (kept in the list so batch boundaries do not move). The skipped files' luminosity is missing from the processed data.",
+ "files": []
+}
