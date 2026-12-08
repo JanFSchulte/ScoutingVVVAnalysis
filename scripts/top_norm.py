@@ -63,7 +63,15 @@ def log(message):
     print(f"[{time.strftime('%H:%M:%S')}] {message}", flush=True)
 
 
+DATA_LUMI = [54.2]  # fb^-1 of the spec's data sample (plot labels), set in main
+
+
 def qcd_est_config(category):
+    """configs/qcd_est/<category>.json if the repository overrides it (as scripts/production_v2.sh), else the
+    legacy production point's qcd_est.json."""
+    override = REPO / "configs" / "qcd_est" / f"{category}.json"
+    if override.exists():
+        return override
     sr = load_config(REPO / "configs" / "signal_regions" / f"{category}.json")
     return Path(environment()["VVV_LEGACY"]) / "selections/BDT/study_boosted3/sr_granularity" / sr["legacy_point"] \
         / "qcd_est.json"
@@ -89,7 +97,8 @@ def make_inputs(spec, out, force, jobs):
                "--skim-dir", spec["skim_dir"], "--data-skim-dir", spec["data_skim_dir"],
                "--training-config", spec["training_config"], "--category", cat,
                "--signal-region-csv", str(Path(spec["sr_dir"]) / cat / "signal_region.csv"),
-               "--control-region", f"Top>={spec['categories'][cat]['cut']:g}", "--output-dir", str(d), "--plots"]
+               "--control-region", f"Top>={spec['categories'][cat]['cut']:g}", "--output-dir", str(d), "--plots",
+               *(["--data-sample", spec["data_sample"]] if spec.get("data_sample") else [])]
         with open(out / "logs" / f"inputs_{cat}.log", "w") as f:
             r = subprocess.run(cmd, stdout=f, stderr=subprocess.STDOUT)
         log(f"  inputs {cat}: status {r.returncode}")
@@ -394,7 +403,7 @@ def plot_scans(scans, path):
     ax.set_xlabel("top_norm")
     ax.set_ylabel(r"$-2\Delta\ln L$")
     ax.legend(fontsize=16)
-    hep.cms.label(ax=ax, llabel="Private Work", data=True, lumi=54.2, com=13.6, fontsize=16)
+    hep.cms.label(ax=ax, llabel="Private Work", data=True, lumi=DATA_LUMI[0], com=13.6, fontsize=16)
     fig.savefig(path, bbox_inches="tight")
     fig.savefig(path.with_suffix(".png"), bbox_inches="tight", dpi=80)
     plt.close(fig)
@@ -423,7 +432,7 @@ def plot_comparison(values, shared, path):
     ax.set_yticks(y, [LABEL.get(n, n) for n in names])
     ax.set_xlabel("top_norm")
     ax.legend(fontsize=14, loc="upper left")
-    hep.cms.label(ax=ax, llabel="Private Work", data=True, lumi=54.2, com=13.6, fontsize=16)
+    hep.cms.label(ax=ax, llabel="Private Work", data=True, lumi=DATA_LUMI[0], com=13.6, fontsize=16)
     fig.savefig(path, bbox_inches="tight")
     fig.savefig(path.with_suffix(".png"), bbox_inches="tight", dpi=80)
     plt.close(fig)
@@ -494,6 +503,8 @@ def main():
     p.add_argument("--force", action="store_true")
     args = p.parse_args()
     spec = load_config(args.spec)
+    from vvv.samples import load_samples
+    DATA_LUMI[0] = round(float(load_samples()[spec.get("data_sample", "data_2024")].lumi_fb), 1)
     spec.setdefault("cmssw_src", environment()["VVV_CMSSW"])
     if not Path(spec["training_config"]).is_absolute():
         spec["training_config"] = str(REPO / spec["training_config"])

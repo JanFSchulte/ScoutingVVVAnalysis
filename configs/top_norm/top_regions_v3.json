@@ -1,0 +1,50 @@
+{
+ "note": "v3 rerun of top_regions.json: v3 MC fit skims and models (PR #1 event and jet treatment, top-pT reweighted ttbar, JMS 1.057), the v3 SRs, data = 2024G_UParT_v6 (the _v6 half of data_2024, 27.51/fb). Original note: Top normalisation from binned mass fits to data in top-enriched regions (outside every SR box, p(Top) >= cut); scripts/top_norm.py. MC skims made with JMS 1.071 (current 1.049).",
+ "skim_dir": "${VVV_DEPOT}/skims_mc_fit_v3",
+ "data_skim_dir": "${VVV_DEPOT}/skims_data_v3",
+ "sr_dir": "${VVV_WORK}/sr/baseline_v3_tf4",
+ "training_config": "configs/training/baseline_v3.json",
+ "reference": "boosted2_leptonic_1lep",
+ "categories": {
+  "boosted2_leptonic_1lep": {
+   "cut": 0.95
+  },
+  "boosted2_leptonic_2lep": {
+   "cut": 0.95
+  },
+  "boosted3": {
+   "cut": 0.95
+  },
+  "boosted2_resolved": {
+   "cut": 0.95
+  },
+  "boosted2_unresolved": {
+   "cut": 0.95
+  }
+ },
+ "top_norm": {
+  "init": 1.0,
+  "range": [
+   0.0,
+   5.0
+  ]
+ },
+ "combine": {
+  "combine_cmd": "combine",
+  "combine_cards_cmd": "combineCards.py",
+  "lumi_unc": 0.016,
+  "trigger_unc": 0.02,
+  "xsec_unc_json": "${VVV_LEGACY}/combine/xsec_unc.json",
+  "mc_stat_threshold": 10,
+  "use_root_covariance": false,
+  "eigen_rel_cutoff": 1e-10,
+  "rescale_shape_modes_to_positive": true,
+  "enabled_nuisances": [
+   "lumi",
+   "trigger",
+   "xsec",
+   "autoMCStats"
+  ]
+ },
+ "data_sample": "2024G_UParT_v6"
+}

@@ -40,6 +40,11 @@ def log(message):
 
 
 def qcd_est_config(category):
+    """configs/qcd_est/<category>.json if the repository overrides it (as scripts/production_v2.sh), else the
+    legacy production point's qcd_est.json."""
+    override = REPO / "configs" / "qcd_est" / f"{category}.json"
+    if override.exists():
+        return override
     sr = load_config(REPO / "configs" / "signal_regions" / f"{category}.json")
     return Path(environment()["VVV_LEGACY"]) / "selections/BDT/study_boosted3/sr_granularity" / sr["legacy_point"] \
         / "qcd_est.json"
@@ -49,7 +54,7 @@ def scan(category, args, cuts):
     csv = args.sr_dir / category / "signal_region.csv"
     window = blind_window(load_config(args.training_config), category)
     setup = SkimSetup(qcd_est_config(category), args.training_config, category, args.skim_dir, csv, args.out,
-                      data_skim_dir=args.data_skim_dir, control_regions=["Top>=0.5"])
+                      data_skim_dir=args.data_skim_dir, data_sample=args.data_sample, control_regions=["Top>=0.5"])
     classes = setup.class_names
     top = classes.index("Top")
     boxes = load_sr_boxes(csv, classes)
@@ -128,6 +133,7 @@ def main():
     p.add_argument("--data-skim-dir", type=Path, default=Path(env["VVV_DEPOT"]) / "skims_data_baseline")
     p.add_argument("--sr-dir", type=Path, default=Path(env["VVV_WORK"]) / "sr" / "baseline")
     p.add_argument("--training-config", type=Path, default=REPO / "configs" / "training" / "baseline.json")
+    p.add_argument("--data-sample", default="data_2024", help="data sample of the data skims (its lumi_fb sets the MC scale)")
     p.add_argument("--categories", nargs="+", default=list(CATEGORIES))
     p.add_argument("--cuts", type=float, nargs="+", default=[0.5, 0.7, 0.8, 0.85, 0.9, 0.95, 0.98])
     p.add_argument("--out", type=Path, required=True)
