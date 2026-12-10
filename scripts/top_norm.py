@@ -277,16 +277,19 @@ def common_value_test(spec, out, run, pois, t_hat, err, force, n=21):
                 raise RuntimeError(f"common-value point {t} failed, see {log_path}")
         with uproot.open(path) as f:
             d = f["limit"].arrays(["deltaNLL", "quantileExpected"], library="np")
-        q.append(float(2 * d["deltaNLL"][d["quantileExpected"] > -0.5][0]))
+        point = d["deltaNLL"][d["quantileExpected"] > -0.5]
+        q.append(float(2 * point[0]) if point.size else np.nan)  # no entry: the fixed-point fit did not converge
     q = np.array(q)
-    k = int(np.argmin(q))
+    failed = ts[np.isnan(q)].tolist()
+    k = int(np.nanargmin(q))
     # parabola through the minimum and its neighbours
-    if 0 < k < n - 1:
+    if 0 < k < n - 1 and np.isfinite(q[k - 1:k + 2]).all():
         a, b, c = np.polyfit(ts[k - 1:k + 2], q[k - 1:k + 2], 2)
         t_min, q_min = -b / (2 * a), c - b * b / (4 * a)
     else:
         t_min, q_min = ts[k], q[k]
-    return {"t": ts.tolist(), "q": q.tolist(), "t_min": float(t_min), "q_min": float(q_min)}
+    return {"t": ts.tolist(), "q": [None if np.isnan(x) else x for x in q.tolist()], "failed_points": failed,
+            "t_min": float(t_min), "q_min": float(q_min)}
 
 
 # -------------------- shapes and plots --------------------
@@ -489,6 +492,9 @@ def summary(spec, out, results):
               f"+- {compat['weighted_mean_err']:.3f}: {compat['chi2']:.2f} / {compat['ndf']} (p = {compat['p_value']:.3f})",
               f"Likelihood ratio, one shared vs {len(cats)} free top_norm: q = {lr['q_min']:.2f} / {lr['ndf']} "
               f"(p = {lr['p_value']:.3f}), common value at the minimum {lr['t_min']:.3f}"]
+    if lr.get("failed_points"):
+        lines.append("(fixed-point fits that did not converge, left out: "
+                     + ", ".join(f"{t:.4f}" for t in lr["failed_points"]) + ")")
     (out / "top_norm.md").write_text("\n".join(lines) + "\n")
     log("\n".join(lines))
     return out_json
