@@ -536,6 +536,46 @@ samples:
       weight_pu_up_mean: 0.9999009429349552
       weight_pu_down_mean: 0.9999993117871262
     xsec_fb: 80.2232
+  zvv_h200to400:
+    das:
+    - /Zto2Nu-4Jets_Bin-HT-200to400_TuneCP5_13p6TeV_madgraphMLM-pythia8/jschulte-ScoutingNano_MC_Zto2Nu-4Jets_Bin-HT-200to400_v7-00000000000000000000000000000000/USER
+    kind: background
+    sample_id: 123
+    process_class: VJets
+    has_theory_weights: true
+    xsec_fb: 120537  # LO 75660 x NLO/LO 1.5931 (data/corrections/kfactors_zvv.json)
+  zvv_h400to800:
+    das:
+    - /Zto2Nu-4Jets_Bin-HT-400to800_TuneCP5_13p6TeV_madgraphMLM-pythia8/jschulte-ScoutingNano_MC_Zto2Nu-4Jets_Bin-HT-400to800_v7-00000000000000000000000000000000/USER
+    kind: background
+    sample_id: 124
+    process_class: VJets
+    has_theory_weights: true
+    xsec_fb: 20545.6  # LO 13080 x NLO/LO 1.5708 (data/corrections/kfactors_zvv.json)
+  zvv_h800to1500:
+    das:
+    - /Zto2Nu-4Jets_Bin-HT-800to1500_TuneCP5_13p6TeV_madgraphMLM-pythia8/jschulte-ScoutingNano_MC_Zto2Nu-4Jets_Bin-HT-800to1500_v7-00000000000000000000000000000000/USER
+    kind: background
+    sample_id: 125
+    process_class: VJets
+    has_theory_weights: true
+    xsec_fb: 2104.79  # LO 1362 x NLO/LO 1.5454 (data/corrections/kfactors_zvv.json)
+  zvv_h1500to2500:
+    das:
+    - /Zto2Nu-4Jets_Bin-HT-1500to2500_TuneCP5_13p6TeV_madgraphMLM-pythia8/jschulte-ScoutingNano_MC_Zto2Nu-4Jets_Bin-HT-1500to2500_v7-00000000000000000000000000000000/USER
+    kind: background
+    sample_id: 126
+    process_class: VJets
+    has_theory_weights: true
+    xsec_fb: 149.971  # LO 97.93 x NLO/LO 1.5314 (data/corrections/kfactors_zvv.json)
+  zvv_h2500:
+    das:
+    - /Zto2Nu-4Jets_Bin-HT-2500_TuneCP5_13p6TeV_madgraphMLM-pythia8/jschulte-ScoutingNano_MC_Zto2Nu-4Jets_Bin-HT-2500_v7-00000000000000000000000000000000/USER
+    kind: background
+    sample_id: 127
+    process_class: VJets
+    has_theory_weights: true
+    xsec_fb: 10.1192  # LO 6.665 x NLO/LO 1.5183 (data/corrections/kfactors_zvv.json)
   dy_h1500to2500_m120:
     das:
     - /DYto2L-4Jets_Bin-HT-1500to2500-MLL-120_TuneCP5_13p6TeV_madgraphMLM-pythia8/yiyangz-ScoutingNano_MC_DYto2L-4Jets_Bin-HT-1500to2500-MLL-120_260713_v5-00000000000000000000000000000000/USER
