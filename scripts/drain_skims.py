@@ -113,8 +113,30 @@ def same(a, b):
     return None
 
 
+APLANARITY_NOISE = 1e-9  # unresolved: up to 2e-10
+
+
+def aplanarity_noise_only(a, b):
+    """True if the tables differ only in rows whose aplanarity is rounding noise in both copies
+    (planar event shapes: 0 to ~1e-10, worker-CPU dependent) and there only in the aplanarity and
+    the proba_<class> columns (the boosted2 unresolved/leptonic models split on that noise)."""
+    apl = "ScoutingEvent_aplanarity"
+    if apl not in a.column_names:
+        return False
+    x, y = a[apl].to_numpy(), b[apl].to_numpy()
+    noise = (x >= 0) & (x < APLANARITY_NOISE) & (y >= 0) & (y < APLANARITY_NOISE)
+    rest = pa.array(~noise)
+    keep = [c for c in a.column_names if c != apl]
+    if same(a.filter(rest), b.filter(rest)) is not None:
+        return False
+    sel = pa.array(noise)
+    return same(a.filter(sel).select([c for c in keep if not c.startswith("proba_")]),
+                b.filter(sel).select([c for c in keep if not c.startswith("proba_")])) is None
+
+
 def dedup(dest):
-    """Drop repeated events (a chunk drained twice); every dropped row must equal its first copy."""
+    """Drop repeated events (a chunk drained twice); every dropped row must equal its first copy
+    (up to aplanarity rounding noise and the scores that depend on it, aplanarity_noise_only)."""
     for cat_dir in sorted(p.parent for p in dest.glob("*/*/nominal")):
         files = sorted((cat_dir / "nominal").glob("*.parquet"))
         masks, keys = first_copies(files)
@@ -140,7 +162,7 @@ def dedup(dest):
             later = table.filter(pa.array(~m))
             first = ref.take(pa.array(order[np.searchsorted(ref_keys[order], k[~m])])).select(later.column_names)
             bad = same(later, first)
-            if bad:
+            if bad and not aplanarity_noise_only(later, first):
                 raise RuntimeError(f"{f}: column {bad} differs between copies of an event")
             kept = table.filter(pa.array(m))
             tmp = f.with_name(f".{f.name}.tmp")
