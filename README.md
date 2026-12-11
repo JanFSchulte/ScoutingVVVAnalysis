@@ -557,7 +557,8 @@ Before unblinding:
       `${VVV_WORK}/data_mc_plots_v3` without, `data_mc_plots_v3_zvv` with): unresolved SR1 sidebands data/MC
       3.39 +- 0.54 -> 2.04 +- 0.32 (Z(nunu) 8.4 of 21.1 MC events), SR3 1.69 -> 0.94, union of the SRs
       1.78 -> 1.21; data/MC still rises with MET in SR1 (low/high third 0.82/1.49); other categories
-      change by <= 8%. Not yet in any training or SR config.
+      change by <= 8%. Wired into v4 (2026-12-11): VJets of `configs/training/baseline_v4.json`, `zvv_*` 15%
+      in the legacy `combine/xsec_unc.json`, production with `VER=v4 SKIM_VER=v3 DATA_SAMPLE=2024G_UParT_v6`.
 - [ ] boosted3 SR4 sideband excess (data/MC ~1.7, mostly top MC): top normalisation from a control region.
       Top regions outside the SR boxes (p(Top) >= 0.95, `scripts/top_norm.py`, 2026-11-16,
       `${VVV_WORK}/top_norm/`): the five per-category mass-fit values are incompatible (0.64-1.09, chi2 37/4),

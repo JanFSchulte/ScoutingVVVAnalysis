@@ -114,7 +114,12 @@
    "dy_h100to400_m50to120",
    "dy_h100to400_m120",
    "dy_h400to800_m4to50",
-   "dy_h400to800_m50to120"
+   "dy_h400to800_m50to120",
+   "zvv_h200to400",
+   "zvv_h400to800",
+   "zvv_h800to1500",
+   "zvv_h1500to2500",
+   "zvv_h2500"
   ],
   "QCD": [
    "qcd_ht200to400",
@@ -1113,5 +1118,5 @@
  },
  "class_scale": {},
  "loss_device": "cuda",
- "note": "baseline_v4: baseline_v3 without ScoutingEvent_aplanarity in boosted2_unresolved, boosted2_leptonic_1lep and boosted2_leptonic_2lep (user, 2026-12-10): their event-shape objects are coplanar, so the aplanarity is eigenvalue-solver rounding noise (0 to ~2e-10, worker-CPU dependent) that the v3 models split on. v3 note: baseline_v3: the baseline_v2 training settings (UParT b-vs-all counts as BDT inputs) on skims with the event and jet treatment of PR #1 as merged (scouting TightLeptonVeto jet ID, hybrid JER, jet veto map, per-category triggers, WP90 tight leptons subtracted from the jets and added back after JEC/JER), JMS 1.057 / JMR 1 +- 0.30; skims_v3, models/baseline_v3 (scripts/production_v2.sh VER=v3)"
+ "note": "baseline_v4: baseline_v3 plus Z(nunu)+jets (zvv_*) in VJets, and without ScoutingEvent_aplanarity in boosted2_unresolved, boosted2_leptonic_1lep and boosted2_leptonic_2lep (user, 2026-12-10): their event-shape objects are coplanar, so the aplanarity is eigenvalue-solver rounding noise (0 to ~2e-10, worker-CPU dependent) that the v3 models split on. Training skims: skims_v3 (the code is unchanged since; the zvv_* skims added to it). v3 note: baseline_v3: the baseline_v2 training settings (UParT b-vs-all counts as BDT inputs) on skims with the event and jet treatment of PR #1 as merged (scouting TightLeptonVeto jet ID, hybrid JER, jet veto map, per-category triggers, WP90 tight leptons subtracted from the jets and added back after JEC/JER), JMS 1.057 / JMR 1 +- 0.30; skims_v3, models/baseline_v3 (scripts/production_v2.sh VER=v3)"
 }

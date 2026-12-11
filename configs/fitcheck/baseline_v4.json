@@ -1,0 +1,63 @@
+{
+ "note": "v4 (Z(nunu)+jets in VJets, no aplanarity input in boosted2 unresolved/1lep/2lep) vs v3 with TF_MC order 4",
+ "legacy_repo": "${VVV_LEGACY}",
+ "cmssw_src": "${VVV_CMSSW}",
+ "categories": [
+  "boosted3",
+  "boosted2_resolved",
+  "boosted2_unresolved",
+  "boosted2_leptonic_1lep",
+  "boosted2_leptonic_2lep"
+ ],
+ "combinations": {
+  "all5": [
+   "boosted3",
+   "boosted2_resolved",
+   "boosted2_unresolved",
+   "boosted2_leptonic_1lep",
+   "boosted2_leptonic_2lep"
+  ],
+  "hadronic": [
+   "boosted3",
+   "boosted2_resolved",
+   "boosted2_unresolved"
+  ],
+  "leptonic": [
+   "boosted2_leptonic_1lep",
+   "boosted2_leptonic_2lep"
+  ]
+ },
+ "setups": {
+  "syst": [
+   "lumi",
+   "trigger",
+   "xsec",
+   "autoMCStats"
+  ],
+  "all": []
+ },
+ "variants": {
+  "baseline_v3_tf4": {
+   "training_config": "configs/training/baseline_v3.json",
+   "root_files": {
+    "boosted3": "${VVV_WORK}/qcd_est/baseline_v3_tf4_hists/boosted3/qcd_abcd_yields.root",
+    "boosted2_resolved": "${VVV_WORK}/qcd_est/baseline_v3_tf4_hists/boosted2_resolved/qcd_abcd_yields.root",
+    "boosted2_unresolved": "${VVV_WORK}/qcd_est/baseline_v3_tf4_hists/boosted2_unresolved/qcd_abcd_yields.root",
+    "boosted2_leptonic_1lep": "${VVV_WORK}/qcd_est/baseline_v3_tf4_hists/boosted2_leptonic_1lep/qcd_abcd_yields.root",
+    "boosted2_leptonic_2lep": "${VVV_WORK}/qcd_est/baseline_v3_tf4_hists/boosted2_leptonic_2lep/qcd_abcd_yields.root"
+   },
+   "syst_dir": "${VVV_WORK}/syst/baseline_v3_tf4"
+  },
+  "baseline_v4": {
+   "training_config": "configs/training/baseline_v4.json",
+   "root_files": {
+    "boosted3": "${VVV_WORK}/qcd_est/baseline_v4_hists/boosted3/qcd_abcd_yields.root",
+    "boosted2_resolved": "${VVV_WORK}/qcd_est/baseline_v4_hists/boosted2_resolved/qcd_abcd_yields.root",
+    "boosted2_unresolved": "${VVV_WORK}/qcd_est/baseline_v4_hists/boosted2_unresolved/qcd_abcd_yields.root",
+    "boosted2_leptonic_1lep": "${VVV_WORK}/qcd_est/baseline_v4_hists/boosted2_leptonic_1lep/qcd_abcd_yields.root",
+    "boosted2_leptonic_2lep": "${VVV_WORK}/qcd_est/baseline_v4_hists/boosted2_leptonic_2lep/qcd_abcd_yields.root"
+   },
+   "syst_dir": "${VVV_WORK}/syst/baseline_v4"
+  }
+ }
+}

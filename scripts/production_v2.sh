@@ -47,6 +47,8 @@ LEGACY=${VVV_LEGACY:-$REPO/../CMSSW_16_1_0_pre4/src/ScoutingVVVTools}
 # configs/fitcheck/$TAG.json; training, models and skims are shared.
 VER=${VER:-v3}                               # production version (default v3): skims, models, SR configs, log
 TAG=${TAG:-baseline_$VER}
+SKIM_VER=${SKIM_VER:-$VER}                   # training skims of steps b-c (v4: SKIM_VER=v3, only new samples skimmed)
+DATA_SAMPLE=${DATA_SAMPLE:-data_2024}        # data of steps e and h (v4: 2024G_UParT_v6, the _v6 half that exists)
 LOG=$V/logs/production_${TAG#baseline_}; mkdir -p $LOG
 export X509_USER_PROXY=/work/users/$U/x509up OMP_NUM_THREADS=${OMP_NUM_THREADS:-8}
 GPY=/work/pixi/global/.pixi/envs/default/bin/python
@@ -164,18 +166,18 @@ fi
 # ---------------------------------------------------------------- b: training skims (prescaled, nominal)
 if want b; then
   check_proxy 48; sync_mirror
-  S=$ST/skims_${VER}; D=$DEP/skims_${VER}; mkdir -p $D $V/hists/skims_${VER}
+  S=$ST/skims_${SKIM_VER}; D=$DEP/skims_${SKIM_VER}; mkdir -p $D $V/hists/skims_${SKIM_VER}
   drain_start $S $D train
   run_skim() { s=$1; [ -f $S/$s/_DONE.json ] && return 0; gateway_wait
     log "start $s"
     pixi run vvv run $s --gateway --skim-dir $S --skim-prescale configs/skim_prescales.json --batch-files 500 \
-        --output $V/hists/skims_${VER} > $LOG/b_$s.log 2>&1 || log "FAILED $s"
+        --output $V/hists/skims_${SKIM_VER} > $LOG/b_$s.log 2>&1 || log "FAILED $s"
     log "end $s"; }
-  export -f run_skim log gateway_wait ensure_cluster; export S V LOG NWORKERS
+  export -f run_skim log gateway_wait ensure_cluster; export S V LOG NWORKERS SKIM_VER
   for pass in 1 2 3; do largest_first $TRAIN_SAMPLES | xargs -P $NPAR -I{} bash -c 'run_skim {}'; done
   missing=$(skim_missing $S $TRAIN_SAMPLES)
   [ -z "$missing" ] || die "training skims incomplete: $missing (drain loop left running: kill $DRAIN or rerun)"
-  drain_finish $S $D $DRAIN --prescaled || die "drain --dedup/--check of skims_${VER} failed"
+  drain_finish $S $D $DRAIN --prescaled || die "drain --dedup/--check of skims_${SKIM_VER} failed"
   done_step b
 fi
 
@@ -183,7 +185,7 @@ fi
 models_missing() { for c in $CATS; do for r in 0 1 2 3 4; do
   [ -f $M/$c/fold$r/${c}_model.json ] || echo $c/fold$r; done; done; }
 if want c; then
-  [ -z "$(skim_missing $DEP/skims_${VER} $TRAIN_SAMPLES)" ] || die "step b first (skims_${VER} incomplete)"
+  [ -z "$(skim_missing $DEP/skims_${SKIM_VER} $TRAIN_SAMPLES)" ] || die "step b first (skims_${SKIM_VER} incomplete)"
   for attempt in 1 2 3; do
     [ -z "$(models_missing)" ] && break
     # submissions are refused while no T4 is free: retry every 10 min; resubmitting resumes (finished folds skipped)
@@ -228,12 +230,12 @@ if want e; then
   S=$ST/skims_data_${VER}; D=$DEP/skims_data_${VER}; mkdir -p $D
   drain_start $S $D data
   for i in 1 2 3; do
-    [ -f $S/data_2024/_DONE.json ] && break; gateway_wait
-    pixi run vvv run data_2024 --gateway --skim-dir $S --skim-cut $TCFG $MODEL_ARGS --batch-files 500 \
-        --output $V/hists/data_skim_${VER} 2>&1 | grep -v "━" > $LOG/e_data_2024.$i.log
+    [ -f $S/$DATA_SAMPLE/_DONE.json ] && break; gateway_wait
+    pixi run vvv run $DATA_SAMPLE --gateway --skim-dir $S --skim-cut $TCFG $MODEL_ARGS --batch-files 500 \
+        --output $V/hists/data_skim_${VER} 2>&1 | grep -v "━" > $LOG/e_$DATA_SAMPLE.$i.log
   done
-  [ -f $S/data_2024/_DONE.json ] || die "data skim incomplete (drain loop left running: kill $DRAIN or rerun)"
-  python3 -c "
+  [ -f $S/$DATA_SAMPLE/_DONE.json ] || die "data skim incomplete (drain loop left running: kill $DRAIN or rerun)"
+  [ $DATA_SAMPLE != data_2024 ] || python3 -c "
 import json; d = json.load(open('$S/data_2024/_DONE.json')); n = len(d.get('excluded_files', []))
 print('data_2024:', d['n_files'], 'files,', n, 'excluded'); assert n == 22, 'expected the 22 excluded files'" ||
     die "unexpected excluded files (data/filelists/data_2024.excluded.json changed?)"
@@ -303,18 +305,18 @@ if want h; then
   check_proxy 72; sync_mirror
   mkdir -p $H $HD
   ARGS=$(for c in $CATS; do echo --model-dir $c=$M --signal-regions $c=$SR/$c/signal_region.csv; done)
-  run_hist() { s=$1; out=$H/$s.pkl; [ $s = data_2024 ] && out=$HD/$s.pkl  # data apart: estimate_qcd takes data
+  run_hist() { s=$1; out=$H/$s.pkl; [ $s = $DATA_SAMPLE ] && out=$HD/$s.pkl  # data apart: estimate_qcd takes data
     [ -f $out ] && return 0; gateway_wait                                   # from --data-skim-dir, not from $H
     log "start $s"
     pixi run vvv run $s $ARGS --gateway --output $out > ${out%.pkl}.log 2>&1 || log "FAILED $s"
     log "end $s"; grep -iE "skipping bad file" ${out%.pkl}.log | head -2; }
-  export -f run_hist log gateway_wait ensure_cluster; export H HD ARGS V LOG NWORKERS
+  export -f run_hist log gateway_wait ensure_cluster; export H HD ARGS V LOG NWORKERS DATA_SAMPLE
   # data_2024 only once its skim is complete (step e): without it, the data parts below are deferred
-  DATA=; [ -f $LOG/e.done ] && DATA=data_2024 || log "WARNING: step e not done: data histograms and data mass-fit inputs deferred"
+  DATA=; [ -f $LOG/e.done ] && DATA=$DATA_SAMPLE || log "WARNING: step e not done: data histograms and data mass-fit inputs deferred"
   for pass in 1 2 3; do largest_first $TRAIN_SAMPLES $DATA | xargs -P $NPAR -I{} bash -c 'run_hist {}'; done
   missing=$(for s in $TRAIN_SAMPLES; do [ -f $H/$s.pkl ] || echo $s; done)
   [ -z "$missing" ] || die "histogram pass incomplete: $missing (downstream not run)"
-  [ -f $HD/data_2024.pkl ] || log "WARNING: no data_2024 histograms (not needed below: data comes from skims_data_${VER})"
+  [ -f $HD/$DATA_SAMPLE.pkl ] || log "WARNING: no $DATA_SAMPLE histograms (not needed below: data comes from skims_data_${VER})"
   SRARGS=$(for c in $CATS; do echo --signal-regions $c=$SR/$c/signal_region.csv; done)
   pixi run python scripts/make_syst_yields.py $H $SRARGS --training-config $TCFG \
       --systs theory,pileup,jes,jer,jms,jmr,toppt --output-dir $SYST > $LOG/h_syst.log 2>&1 || die "make_syst_yields failed"
@@ -326,7 +328,7 @@ if want h; then
         --output-dir $Q/${TAG}_hists/$c --plots > $LOG/h_qcd_$c.log 2>&1 || die "estimate_qcd $c failed"
     # with the blinded data (MC at the data luminosity, the estimate_qcd default with data)
     [ -z "$DATA" ] || [ -f $Q/${TAG}_hists_data/$c/qcd_abcd_yields.root ] || pixi run python scripts/estimate_qcd.py $QE --hists $H \
-        --data-skim-dir $DEP/skims_data_${VER} --training-config $TCFG --category $c \
+        --data-skim-dir $DEP/skims_data_${VER} --data-sample $DATA_SAMPLE --training-config $TCFG --category $c \
         --signal-region-csv $SR/$c/signal_region.csv --output-dir $Q/${TAG}_hists_data/$c --plots \
         > $LOG/h_qcd_data_$c.log 2>&1 || die "estimate_qcd --data-skim-dir $c failed"
     log "qcd $c done"
