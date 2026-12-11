@@ -287,7 +287,10 @@ def fill_category(cat, args):
     exclude = set(srcfg.get("exclude_samples", []))
     tcfg = json.loads(args.training_config.read_text())
     window = blind_window(tcfg, cat)
-    groups = {c: [s for s in v if s not in exclude] for c, v in tcfg["class_groups"].items()}
+    class_groups = {c: list(v) for c, v in tcfg["class_groups"].items()}
+    for c, extra in args.add_samples:
+        class_groups[c] += [s for s in extra if s not in class_groups[c]]
+    groups = {c: [s for s in v if s not in exclude] for c, v in class_groups.items()}
     boxes = load_sr_boxes(args.sr_dir / cat / "signal_region.csv", list(CLASSES))
     scale = args.data_lumi / args.skim_lumi
     tasks = []
@@ -296,8 +299,8 @@ def fill_category(cat, args):
             for f in sorted((args.mc_skim_dir / s / cat / "nominal").glob("*.parquet")):
                 if pq.ParquetFile(f).metadata.num_rows:
                     tasks.append(("mc", (c, s), f, boxes, scale, window))
-    dfiles = sorted((args.data_skim_dir / "data_2024" / cat / "nominal").glob("*.parquet"))
-    tasks += [("data", ("data", "data_2024"), f, boxes, 1.0, window) for f in dfiles]
+    dfiles = sorted((args.data_skim_dir / args.data_sample / cat / "nominal").glob("*.parquet"))
+    tasks += [("data", ("data", args.data_sample), f, boxes, 1.0, window) for f in dfiles]
     tasks.sort(key=lambda t: -t[2].stat().st_size)  # big files first
     log(f"{cat}: {len(tasks) - len(dfiles)} MC files, {len(dfiles)} data files, excluded {sorted(exclude)}, "
         f"MC x {scale:.5f}, boxes {[b[0] for b in boxes]}, blind window {window}")
@@ -340,6 +343,7 @@ def fill_category(cat, args):
     out.parent.mkdir(parents=True, exist_ok=True)
     np.savez_compressed(out, **flat)
     meta = {"category": cat, "boxes": boxes, "exclude_samples": sorted(exclude), "mc_scale": scale,
+            "data_sample": args.data_sample, "added_samples": {c: v for c, v in args.add_samples},
             "blind_window": list(window), "data_lumi": args.data_lumi, "skim_lumi": args.skim_lumi,
             "seconds": time.time() - t0}
     (args.output_dir / "cache" / f"{cat}.json").write_text(json.dumps(meta, indent=1))
@@ -625,8 +629,10 @@ def plot_category(cat, args, summary):
     plt = P.plt
     with PdfPages(pdf_path) as pdf:
         # page 1: summary text
-        lines = [f"Data: data_2024, {args.data_lumi:.2f} fb^-1 (rescored fit-region skims, read file by file).",
-                 f"MC: skims_mc_fit_baseline, weights x {meta['mc_scale']:.5f} ({args.skim_lumi} -> {args.data_lumi:.2f} fb^-1).",
+        lines = [f"Data: {args.data_sample}, {args.data_lumi:.2f} fb^-1 (rescored fit-region skims, read file by file).",
+                 f"MC: {args.mc_skim_dir.name}, weights x {meta['mc_scale']:.5f} ({args.skim_lumi} -> {args.data_lumi:.2f} fb^-1).",
+                 f"Added to the training-config classes: "
+                 f"{'; '.join(f'{c}: ' + ', '.join(v) for c, v in args.add_samples) or 'none'}",
                  f"Excluded samples (SR config): {', '.join(meta['exclude_samples']) or 'none'}",
                  f"Blinding: data inside any SR box with {window[0]:g} <= msoftdrop_1 < {window[1]:g} GeV is dropped "
                  "right after reading.",
@@ -1009,6 +1015,7 @@ def summary_pdf(summary, args):
 
 
 def main():
+    global JMS_CAVEAT  # replaced by --caveat
     from vvv.paths import expand
 
     def location(text):
@@ -1025,7 +1032,11 @@ def main():
     p.add_argument("--sr-dir", type=location, default="${VVV_WORK}/sr/baseline")
     p.add_argument("--sr-config-dir", type=Path, default=Path("configs/signal_regions"))
     p.add_argument("--training-config", type=Path, default=Path("configs/training/baseline.json"))
-    p.add_argument("--data-lumi", type=float, default=None, help="default: data_2024 lumi_fb of data/samples.yaml")
+    p.add_argument("--data-sample", default="data_2024", help="data sample (directory of --data-skim-dir)")
+    p.add_argument("--data-lumi", type=float, default=None, help="default: lumi_fb of --data-sample in data/samples.yaml")
+    p.add_argument("--add-samples", nargs="*", default=[], type=lambda a: (a.split("=")[0], a.split("=")[1].split(",")),
+                   help="CLASS=s1,s2,...: MC samples added to a class of the training config (e.g. VJets=zvv_h200to400)")
+    p.add_argument("--caveat", default=JMS_CAVEAT, help="caveat printed on every page")
     p.add_argument("--skim-lumi", type=float, required=True, help="fb^-1 of the MC skim weights (vvv run --lumi)")
     p.add_argument("--output-dir", type=location, default="${VVV_WORK}/data_mc_plots")
     p.add_argument("--png", action="store_true", help="also write every page as PNG to <output-dir>/png")
@@ -1036,10 +1047,11 @@ def main():
     from vvv.ml.inference import CLASSES as MODEL_CLASSES
 
     assert tuple(MODEL_CLASSES) == CLASSES
+    JMS_CAVEAT = args.caveat
     if args.data_lumi is None:
         from vvv.samples import load_samples
 
-        args.data_lumi = load_samples()["data_2024"].lumi_fb
+        args.data_lumi = load_samples()[args.data_sample].lumi_fb
     args.output_dir.mkdir(parents=True, exist_ok=True)
     if not args.plot_only:
         for cat in args.categories:
